@@ -5,7 +5,6 @@ import type { ActiveDeckSession, StudyMode } from '../types/voca';
 const MODES: { id: StudyMode; label: string }[] = [
   { id: 'swipe', label: '카드' },
   { id: 'list', label: '목록' },
-  { id: 'blink', label: '깜빡이' },
   { id: 'quiz', label: '퀴즈' },
   { id: 'cloze', label: '빈칸' },
   { id: 'match', label: '짝' },
@@ -47,7 +46,7 @@ export const StudyHeader: React.FC<StudyHeaderProps> = ({
     </div>
 
     {onSwitchMode && (
-      <div className="grid grid-cols-6 px-3">
+      <div className="grid grid-cols-5 px-3">
         {MODES.map((m) => {
           const active = session.mode === m.id;
           return (

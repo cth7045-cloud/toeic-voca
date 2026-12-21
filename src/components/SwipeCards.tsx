@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isLearned } from '../lib/fsrs';
-import { ChevronLeft, ChevronRight, RotateCcw, Star, Volume2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw, Star, Volume2 } from 'lucide-react';
 import { StudyHeader } from './StudyHeader';
 import { WordNotes } from './WordNotes';
 import { FreqBadge, OtherMeanings } from './OtherMeanings';
@@ -25,7 +25,11 @@ interface SwipeCardsProps {
   onToggleStar: (wordId: string) => void;
   onUpdateSettings: (patch: Partial<VocaSettings>) => void;
   onClose: () => void;
+  /** 처음부터 자동 넘김으로 시작 (예전 '깜빡이' 주소로 들어온 경우) */
+  autoStart?: boolean;
 }
+
+const PAUSE_STEPS = [1.0, 1.5, 2.5, 4.0];
 
 type CardMaskMode = 'meaning' | 'word' | 'none';
 const ACCENT_ORDER: AccentCode[] = ['US', 'UK', 'AU'];
@@ -39,6 +43,7 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
   onToggleStar,
   onUpdateSettings,
   onClose,
+  autoStart = false,
 }) => {
   const baseIds = useMemo(
     () => session.wordIds.filter((id) => Boolean(wordsMap[id])),
@@ -51,6 +56,9 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
   const [maskMode, setMaskMode] = useState<CardMaskMode>('none');
   const [revealed, setRevealed] = useState(false);
   const [animDir, setAnimDir] = useState<'next' | 'prev' | null>(null);
+  // 자동 넘김: 단어를 읽고 잠시 기다렸다가 뜻을 보여 준 뒤 다음 카드로 (예전 '깜빡이' 기능)
+  const [autoPlay, setAutoPlay] = useState(autoStart);
+  const autoTokenRef = useRef(0);
 
   // 드래그 중에는 React 상태를 건드리지 않고 카드 transform만 직접 바꿔서 끊김 없이 따라오게 함
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -113,7 +121,7 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
 
   useEffect(() => {
     setRevealed(false);
-    if (word && state.settings.autoSpeak && maskMode !== 'word') {
+    if (word && !autoPlay && state.settings.autoSpeak && maskMode !== 'word') {
       speakWord(word.word, {
         accent: state.settings.accent,
         rate: state.settings.speechRate,
@@ -179,15 +187,66 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
     [curId, onRateWord, resetDrag],
   );
 
+  const stopAutoPlay = useCallback(() => {
+    autoTokenRef.current += 1;
+    setAutoPlay(false);
+  }, []);
+
+  useEffect(() => {
+    if (!autoPlay || !word || done) return;
+    const token = ++autoTokenRef.current;
+    const alive = () => autoTokenRef.current === token;
+    const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+    const pause = state.settings.blinkPauseSec;
+    const opts = { accent: state.settings.accent, rate: state.settings.speechRate };
+
+    const run = async () => {
+      if (maskMode !== 'word') await speakWord(word.word, opts);
+      if (!alive()) return;
+      await sleep(pause * 1000);
+      if (!alive()) return;
+      if (maskMode !== 'none') setRevealed(true);
+      if (maskMode === 'word') await speakWord(word.word, opts);
+      if (!alive()) return;
+      if (state.settings.blinkReadExample && word.example) {
+        await speakWord(word.example, opts);
+        if (!alive()) return;
+      }
+      await sleep(Math.max(1200, pause * 900));
+      if (!alive()) return;
+      if (idx + 1 >= queue.length) setAutoPlay(false);
+      flyOut('next');
+    };
+    run();
+    return () => {
+      autoTokenRef.current += 1;
+      stopSpeaking();
+    };
+  }, [
+    autoPlay,
+    word,
+    done,
+    idx,
+    queue.length,
+    maskMode,
+    flyOut,
+    state.settings.blinkPauseSec,
+    state.settings.blinkReadExample,
+    state.settings.accent,
+    state.settings.speechRate,
+  ]);
+
   // 키보드 좌/우 화살표 & 스페이스바 지원 (데스크톱/태블릿에서도 워드마스터처럼 넘기기)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (done || !word) return;
       if (e.key === 'ArrowRight') {
         e.preventDefault();
+        stopAutoPlay();
         goNext();
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
+        stopAutoPlay();
         goPrev();
       } else if (e.key === ' ') {
         e.preventDefault();
@@ -202,7 +261,7 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [done, word, goNext, goPrev, maskMode, state.settings.accent, state.settings.speechRate]);
+  }, [done, word, goNext, goPrev, stopAutoPlay, maskMode, state.settings.accent, state.settings.speechRate]);
 
   const toggleUnmemorizedFilter = () => {
     stopSpeaking();
@@ -226,6 +285,7 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (flyingRef.current) return;
     if ((e.target as HTMLElement).closest('button')) return;
+    if (autoPlay) stopAutoPlay();
     // 모바일 OS 화면 가장자리 뒤로가기 제스처 영역(양끝 22px)은 가로채지 않음
     if (e.pointerType === 'touch' && (e.clientX < 22 || e.clientX > window.innerWidth - 22)) {
       return;
@@ -497,6 +557,42 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
         </div>
       </div>
 
+      {/* 자동 넘김 (예전 '깜빡이' 기능) */}
+      <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-2 text-[12px]">
+        <button
+          type="button"
+          onClick={() => (autoPlay ? stopAutoPlay() : setAutoPlay(true))}
+          className={`inline-flex items-center gap-1.5 font-bold ${
+            autoPlay ? 'text-[var(--accent)]' : 'text-[var(--ink-soft)]'
+          }`}
+          aria-pressed={autoPlay}
+        >
+          {autoPlay ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+          {autoPlay ? '자동 넘김 멈추기' : '자동 넘김'}
+        </button>
+        <div className="flex items-center gap-3 text-[var(--muted)]">
+          <button
+            type="button"
+            onClick={() => {
+              const i = PAUSE_STEPS.indexOf(state.settings.blinkPauseSec);
+              onUpdateSettings({ blinkPauseSec: PAUSE_STEPS[(i + 1) % PAUSE_STEPS.length] });
+            }}
+            className="font-semibold hover:text-[var(--ink)]"
+            aria-label="뜻이 나오기까지 기다리는 시간"
+          >
+            대기 {state.settings.blinkPauseSec}초
+          </button>
+          <button
+            type="button"
+            onClick={() => onUpdateSettings({ blinkReadExample: !state.settings.blinkReadExample })}
+            className="font-semibold"
+            style={{ color: state.settings.blinkReadExample ? 'var(--accent)' : undefined }}
+          >
+            예문 읽기 {state.settings.blinkReadExample ? '켜짐' : '꺼짐'}
+          </button>
+        </div>
+      </div>
+
       {/* 워드마스터 1단어 아카이브 카드 스테이지 */}
       <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden px-5 py-4">
         <div className="relative w-full">
@@ -695,7 +791,10 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
       <div className="flex items-stretch border-t border-[var(--line-strong)] bg-[var(--card)] pb-[env(safe-area-inset-bottom)]">
         <button
           type="button"
-          onClick={goPrev}
+          onClick={() => {
+            stopAutoPlay();
+            goPrev();
+          }}
           disabled={idx === 0}
           aria-label="이전 단어"
           className="flex w-12 shrink-0 items-center justify-center border-r border-[var(--line)] text-[var(--ink)] transition-colors hover:bg-[var(--subtle)] disabled:opacity-25"
@@ -705,7 +804,10 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
 
         <button
           type="button"
-          onClick={() => commitRating('again')}
+          onClick={() => {
+            stopAutoPlay();
+            commitRating('again');
+          }}
           className="flex flex-1 flex-col items-center justify-center border-r border-[var(--line)] py-3 transition-colors hover:bg-[var(--accent-soft)]"
         >
           <span className="text-[13.5px] font-bold text-[var(--accent)]">모름</span>
@@ -716,7 +818,10 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
 
         <button
           type="button"
-          onClick={() => commitRating('hard')}
+          onClick={() => {
+            stopAutoPlay();
+            commitRating('hard');
+          }}
           className="flex flex-1 flex-col items-center justify-center border-r border-[var(--line)] py-3 transition-colors hover:bg-[var(--subtle)]"
         >
           <span className="text-[13.5px] font-bold text-[var(--ink)]">애매</span>
@@ -727,7 +832,10 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
 
         <button
           type="button"
-          onClick={() => commitRating('good')}
+          onClick={() => {
+            stopAutoPlay();
+            commitRating('good');
+          }}
           className="flex flex-1 flex-col items-center justify-center border-r border-[var(--line)] py-3 transition-colors hover:bg-[var(--olive-soft)]"
         >
           <span className="text-[13.5px] font-bold text-[var(--olive)]">외웠음</span>
@@ -738,7 +846,10 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
 
         <button
           type="button"
-          onClick={goNext}
+          onClick={() => {
+            stopAutoPlay();
+            goNext();
+          }}
           aria-label="다음 단어"
           className="flex w-12 shrink-0 items-center justify-center text-[var(--ink)] transition-colors hover:bg-[var(--subtle)]"
         >

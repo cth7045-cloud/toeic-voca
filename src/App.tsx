@@ -3,7 +3,6 @@ import { Moon, Settings, Sun } from 'lucide-react';
 import { DecksView } from './components/DecksView';
 import { HideMaskList } from './components/HideMaskList';
 import { SwipeCards } from './components/SwipeCards';
-import { BlinkPlayer } from './components/BlinkPlayer';
 import { QuizModes } from './components/QuizModes';
 import { SrsHubView } from './components/SrsHubView';
 import { SearchView } from './components/SearchView';
@@ -19,8 +18,9 @@ import type {
   VocaWordsData,
 } from './types/voca';
 
-type TabId = 'decks' | 'srs' | 'blink' | 'search';
-const TAB_IDS: TabId[] = ['decks', 'srs', 'blink', 'search'];
+type TabId = 'decks' | 'srs' | 'search';
+const TAB_IDS: TabId[] = ['decks', 'srs', 'search'];
+const asTab = (t: unknown): TabId => ((TAB_IDS as unknown[]).includes(t) ? (t as TabId) : 'decks');
 const STUDY_MODES: StudyMode[] = ['list', 'swipe', 'blink', 'quiz', 'cloze', 'match'];
 
 /** 처음 열 때 주소 끝(#search, #study/V12-1.1/quiz 등)을 읽어 그 화면으로 바로 연다 */
@@ -99,7 +99,6 @@ export default function App() {
 
   const [tab, setTab] = useState<TabId>('decks');
   const [session, setSession] = useState<ActiveDeckSession | null>(null);
-  const [blinkScope, setBlinkScope] = useState<'highfreq' | 'due' | 'starred' | 'vol'>('highfreq');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const pendingStudyRef = useRef<{ id: string; mode: StudyMode } | null>(null);
 
@@ -111,7 +110,7 @@ export default function App() {
     const existing = window.history.state as Partial<NavHistoryState> | null;
     if (existing?.lexikonNav && typeof existing.idx === 'number') {
       historyIdxRef.current = existing.idx;
-      if (existing.tab) setTab(existing.tab);
+      if (existing.tab) setTab(asTab(existing.tab));
       if (existing.session !== undefined) {
         setSession(existing.session ?? null);
         sessionOriginIdxRef.current = existing.session ? Math.max(0, existing.idx - 1) : null;
@@ -139,7 +138,7 @@ export default function App() {
       if (st?.lexikonNav) {
         const nextIdx = typeof st.idx === 'number' ? st.idx : 0;
         historyIdxRef.current = nextIdx;
-        setTab(st.tab ?? 'decks');
+        setTab(asTab(st.tab));
         const nextSession = st.session ?? null;
         setSession(nextSession);
         if (!nextSession) {
@@ -273,39 +272,6 @@ export default function App() {
       .map((p) => p.wordId);
   }, [state.progress, wordsData]);
 
-  const starredIds = useMemo(() => {
-    const map = wordsData?.words;
-    return Object.values(state.progress)
-      .filter((p) => p.starred && (!map || Boolean(map[p.wordId])))
-      .map((p) => p.wordId);
-  }, [state.progress, wordsData]);
-
-  const standaloneBlinkSession = useMemo<ActiveDeckSession | null>(() => {
-    if (!indexData) return null;
-    if (blinkScope === 'due' && dueIds.length > 0) {
-      return { id: 'tab-due', title: '오늘 복습', subtitle: '자동 재생', wordIds: dueIds, mode: 'blink' };
-    }
-    if (blinkScope === 'starred' && starredIds.length > 0) {
-      return { id: 'tab-star', title: '별표 단어장', subtitle: '자동 재생', wordIds: starredIds, mode: 'blink' };
-    }
-    if (blinkScope === 'vol') {
-      for (const s of indexData.sections) {
-        const vol = s.volumes.find((v) => v.code === state.selectedVolumeCode);
-        if (vol && vol.decks.length) {
-          const ids = Array.from(new Set(vol.decks.flatMap((d) => d.wordIds)));
-          return { id: `tab-${vol.code}`, title: `${vol.code} ${vol.title}`, subtitle: '권 전체', wordIds: ids, mode: 'blink' };
-        }
-      }
-    }
-    return {
-      id: 'tab-highfreq',
-      title: '전 권 핵심 빈출 단어',
-      subtitle: '2권 이상 중복 출현',
-      wordIds: indexData.highFreqWordIds.slice(0, 80),
-      mode: 'blink',
-    };
-  }, [indexData, blinkScope, dueIds, starredIds, state.selectedVolumeCode]);
-
   const switchSessionMode = useCallback(
     (newMode: StudyMode, filteredIds?: string[]) => {
       if (!session) return;
@@ -420,47 +386,6 @@ export default function App() {
           />
         )}
 
-        {tab === 'blink' && standaloneBlinkSession && (
-          <div>
-            <div className="no-scrollbar flex items-center gap-4 overflow-x-auto border-b border-[var(--line)] px-5 pt-3">
-              {(
-                [
-                  ['highfreq', '핵심 빈출'],
-                  ['vol', `${state.selectedVolumeCode} 전체`],
-                  ['due', `복습 (${dueIds.length})`],
-                  ['starred', `별표 (${starredIds.length})`],
-                ] as const
-              ).map(([k, lbl]) => {
-                const active = blinkScope === k;
-                return (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setBlinkScope(k)}
-                    className={`relative shrink-0 pb-2.5 text-[13px] font-bold transition-colors ${
-                      active ? 'text-[var(--ink)]' : 'text-[var(--muted)]'
-                    }`}
-                  >
-                    {lbl}
-                    {active && (
-                      <span className="absolute right-0 bottom-0 left-0 h-[2px] bg-[var(--accent)]" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-            <BlinkPlayer
-              session={standaloneBlinkSession}
-              wordsMap={wordsData.words}
-              state={state}
-              onUpdateSettings={updateSettings}
-              onSetStatus={setQuickStatus}
-              onToggleStar={toggleStar}
-              standalone
-            />
-          </div>
-        )}
-
         {tab === 'search' && (
           <SearchView
             wordsMap={wordsData.words}
@@ -475,7 +400,7 @@ export default function App() {
         aria-label="단어장 메뉴"
         className="fixed right-0 bottom-0 left-0 z-30 mx-auto max-w-[440px] border-t border-[var(--line)] bg-[var(--paper)]/95 px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-sm"
       >
-        <div className="grid grid-cols-4">
+        <div className="grid grid-cols-3">
           <NavTab active={tab === 'decks'} label="목차" onClick={() => navigateTab('decks')} />
           <NavTab
             active={tab === 'srs'}
@@ -483,7 +408,6 @@ export default function App() {
             count={dueIds.length}
             onClick={() => navigateTab('srs')}
           />
-          <NavTab active={tab === 'blink'} label="깜빡이" onClick={() => navigateTab('blink')} />
           <NavTab active={tab === 'search'} label="색인" onClick={() => navigateTab('search')} />
         </div>
       </nav>
@@ -511,8 +435,10 @@ export default function App() {
         />
       )}
 
-      {session?.mode === 'swipe' && (
+      {(session?.mode === 'swipe' || session?.mode === 'blink') && (
         <SwipeCards
+          key={session.id}
+          autoStart={session.mode === 'blink'}
           session={session}
           wordsMap={sessionWordsMap ?? wordsData.words}
           state={state}
@@ -520,19 +446,6 @@ export default function App() {
           onRateWord={rateWord}
           onToggleStar={toggleStar}
           onUpdateSettings={updateSettings}
-          onClose={closeSession}
-        />
-      )}
-
-      {session?.mode === 'blink' && (
-        <BlinkPlayer
-          session={session}
-          wordsMap={sessionWordsMap ?? wordsData.words}
-          state={state}
-          onSwitchMode={switchSessionMode}
-          onUpdateSettings={updateSettings}
-          onSetStatus={setQuickStatus}
-          onToggleStar={toggleStar}
           onClose={closeSession}
         />
       )}
