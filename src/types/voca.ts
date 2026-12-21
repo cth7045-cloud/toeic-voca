@@ -1,0 +1,113 @@
+export type AccentCode = 'US' | 'UK' | 'AU';
+export type FsrsRating = 'again' | 'hard' | 'good';
+export type StudyMode = 'list' | 'swipe' | 'blink' | 'quiz' | 'cloze' | 'match';
+
+export interface WordEntry {
+  id: string;
+  word: string;
+  pos: string;
+  ipaUs: string;
+  ipaUk: string;
+  meaning: string;
+  notes: string;
+  example: string;
+  exampleKo?: string;
+  category: string;
+  freq: number;
+  volumes: string[];
+  sections: string[];
+}
+
+export interface DeckNode {
+  id: string;
+  volumeCode: string;
+  chapterNumber: number;
+  chapterTitle: string;
+  sectionCode: string;
+  title: string;
+  wordCount: number;
+  wordIds: string[];
+}
+
+export interface VolumeNode {
+  code: string;
+  short: string;
+  title: string;
+  available: boolean;
+  deckCount: number;
+  uniqueWordCount: number;
+  decks: DeckNode[];
+}
+
+export interface SectionGroup {
+  id: string;
+  title: string;
+  shortTitle: string;
+  badge: string;
+  volumes: VolumeNode[];
+}
+
+export interface VocaIndexData {
+  version: string;
+  generatedAt: string;
+  stats: {
+    loadedVolumes: number;
+    totalDecks: number;
+    totalOccurrences: number;
+    uniqueWords: number;
+    highFreqWords: number;
+  };
+  highFreqWordIds: string[];
+  sections: SectionGroup[];
+}
+
+export interface VocaWordsData {
+  version: string;
+  generatedAt: string;
+  count: number;
+  words: Record<string, WordEntry>;
+}
+
+export interface WordProgress {
+  wordId: string;
+  status: 'unknown' | 'learning' | 'mastered';
+  starred: boolean;
+  stability: number;
+  difficulty: number;
+  intervalDays: number;
+  reps: number;
+  lapses: number;
+  dueAt: number;
+  lastReviewedAt: number | null;
+}
+
+export interface VocaSettings {
+  darkMode: boolean;
+  accent: AccentCode;
+  speechRate: number;
+  autoSpeak: boolean;
+  dailyGoalWords: number;
+  blinkPauseSec: number;
+  blinkReadExample: boolean;
+  blinkDirection: 'en-ko' | 'ko-en';
+}
+
+export interface VocaState {
+  todayDate: string;
+  todayCount: number;
+  streak: number;
+  lastStudyDate: string | null;
+  totalReviews: number;
+  progress: Record<string, WordProgress>;
+  settings: VocaSettings;
+  selectedSectionId: string;
+  selectedVolumeCode: string;
+}
+
+export interface ActiveDeckSession {
+  id: string;
+  title: string;
+  subtitle: string;
+  wordIds: string[];
+  mode: StudyMode;
+}

@@ -1,0 +1,350 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Moon, Sun } from 'lucide-react';
+import { DecksView } from './components/DecksView';
+import { HideMaskList } from './components/HideMaskList';
+import { SwipeCards } from './components/SwipeCards';
+import { BlinkPlayer } from './components/BlinkPlayer';
+import { QuizModes } from './components/QuizModes';
+import { SrsHubView } from './components/SrsHubView';
+import { SearchView } from './components/SearchView';
+import { isWordDue } from './lib/fsrs';
+import { useVocaStore } from './store/useVocaStore';
+import type {
+  ActiveDeckSession,
+  StudyMode,
+  VocaIndexData,
+  VocaWordsData,
+} from './types/voca';
+
+type TabId = 'decks' | 'srs' | 'blink' | 'search';
+
+export default function App() {
+  const [indexData, setIndexData] = useState<VocaIndexData | null>(null);
+  const [wordsData, setWordsData] = useState<VocaWordsData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const [tab, setTab] = useState<TabId>('decks');
+  const [session, setSession] = useState<ActiveDeckSession | null>(null);
+  const [blinkScope, setBlinkScope] = useState<'highfreq' | 'due' | 'starred' | 'vol'>('highfreq');
+
+  const {
+    state,
+    updateSettings,
+    selectVolume,
+    rateWord,
+    setQuickStatus,
+    toggleStar,
+    resetProgress,
+  } = useVocaStore();
+
+  // 풀스크린 학습 세션 열릴 때 배경 스크롤 잠금 (이중 스크롤바 방지)
+  useEffect(() => {
+    document.body.style.overflow = session ? 'hidden' : '';
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [session]);
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all([
+      fetch('/data/voca_index.json').then((r) => {
+        if (!r.ok) throw new Error('voca_index.json 로드 실패');
+        return r.json() as Promise<VocaIndexData>;
+      }),
+      fetch('/data/voca_words.json').then((r) => {
+        if (!r.ok) throw new Error('voca_words.json 로드 실패');
+        return r.json() as Promise<VocaWordsData>;
+      }),
+    ])
+      .then(([idx, wrds]) => {
+        if (!alive) return;
+        setIndexData(idx);
+        setWordsData(wrds);
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setError(e instanceof Error ? e.message : '데이터 로드 오류');
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const dueIds = useMemo(() => {
+    const now = Date.now();
+    const map = wordsData?.words;
+    return Object.values(state.progress)
+      .filter((p) => isWordDue(p, now) && (!map || Boolean(map[p.wordId])))
+      .map((p) => p.wordId);
+  }, [state.progress, wordsData]);
+
+  const starredIds = useMemo(() => {
+    const map = wordsData?.words;
+    return Object.values(state.progress)
+      .filter((p) => p.starred && (!map || Boolean(map[p.wordId])))
+      .map((p) => p.wordId);
+  }, [state.progress, wordsData]);
+
+  const standaloneBlinkSession = useMemo<ActiveDeckSession | null>(() => {
+    if (!indexData) return null;
+    if (blinkScope === 'due' && dueIds.length > 0) {
+      return { id: 'tab-due', title: '오늘 FSRS 복습', subtitle: '자동 재생', wordIds: dueIds, mode: 'blink' };
+    }
+    if (blinkScope === 'starred' && starredIds.length > 0) {
+      return { id: 'tab-star', title: '별표 단어장', subtitle: '자동 재생', wordIds: starredIds, mode: 'blink' };
+    }
+    if (blinkScope === 'vol') {
+      for (const s of indexData.sections) {
+        const vol = s.volumes.find((v) => v.code === state.selectedVolumeCode);
+        if (vol && vol.decks.length) {
+          const ids = Array.from(new Set(vol.decks.flatMap((d) => d.wordIds)));
+          return { id: `tab-${vol.code}`, title: `${vol.code} ${vol.title}`, subtitle: '권 전체', wordIds: ids, mode: 'blink' };
+        }
+      }
+    }
+    return {
+      id: 'tab-highfreq',
+      title: '전 권 핵심 빈출 TOP',
+      subtitle: '2권 이상 중복 출현',
+      wordIds: indexData.highFreqWordIds.slice(0, 80),
+      mode: 'blink',
+    };
+  }, [indexData, blinkScope, dueIds, starredIds, state.selectedVolumeCode]);
+
+  const switchSessionMode = (newMode: StudyMode, filteredIds?: string[]) => {
+    if (!session) return;
+    setSession({
+      ...session,
+      wordIds: filteredIds && filteredIds.length ? filteredIds : session.wordIds,
+      mode: newMode,
+    });
+  };
+
+  if (error) {
+    return (
+      <div className="mx-auto flex min-h-screen max-w-[440px] flex-col items-center justify-center px-6 text-center">
+        <p className="text-[15px] font-bold text-[var(--accent)]">단어장 데이터 로드 실패</p>
+        <p className="mt-1 text-[13px] text-[var(--muted)]">{error}</p>
+      </div>
+    );
+  }
+
+  if (!indexData || !wordsData) {
+    return (
+      <div className="mx-auto flex min-h-screen max-w-[440px] flex-col items-center justify-center gap-3">
+        <span className="font-mono-num text-[12px] tracking-[0.2em] text-[var(--muted)]">
+          LOADING LEXIKON...
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto min-h-screen max-w-[440px] border-x border-[var(--line)] bg-[var(--paper)] text-[var(--ink)]">
+      {/* 극단적으로 심플한 에디토리얼 1줄 헤더 */}
+      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-[var(--line)] bg-[var(--paper)]/95 px-5 py-3.5 backdrop-blur-sm">
+        <div className="flex items-baseline gap-2">
+          <h1 className="font-mono-num text-[13.5px] font-semibold tracking-[0.18em] text-[var(--ink)]">
+            LEXIKON
+          </h1>
+          <span className="font-mono-num text-[10.5px] text-[var(--muted)]">
+            TOEIC {indexData.stats.loadedVolumes}V
+          </span>
+        </div>
+
+        <div className="flex items-center gap-4">
+          <div className="font-mono-num flex items-center gap-1.5 text-[12px] text-[var(--ink-soft)]">
+            <span
+              className="inline-block h-1.5 w-1.5 rounded-full"
+              style={{ backgroundColor: state.todayCount > 0 ? 'var(--accent)' : 'var(--line-strong)' }}
+            />
+            <span>
+              {state.todayCount}/{state.settings.dailyGoalWords}단어
+            </span>
+          </div>
+
+          <button
+            type="button"
+            aria-label={state.settings.darkMode ? '라이트 모드' : '다크 모드'}
+            onClick={() => updateSettings({ darkMode: !state.settings.darkMode })}
+            className="text-[var(--ink-soft)] transition-colors hover:text-[var(--ink)]"
+          >
+            {state.settings.darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+        </div>
+      </header>
+
+      <main>
+        {tab === 'decks' && (
+          <DecksView
+            indexData={indexData}
+            state={state}
+            onSelectVolume={selectVolume}
+            onLaunchSession={(s) => setSession(s)}
+          />
+        )}
+
+        {tab === 'srs' && (
+          <SrsHubView
+            wordsMap={wordsData.words}
+            state={state}
+            onLaunchSession={(s) => setSession(s)}
+            onUpdateSettings={updateSettings}
+            onResetProgress={resetProgress}
+          />
+        )}
+
+        {tab === 'blink' && standaloneBlinkSession && (
+          <div>
+            <div className="no-scrollbar flex items-center gap-4 overflow-x-auto border-b border-[var(--line)] px-5 pt-3">
+              {(
+                [
+                  ['highfreq', '핵심 빈출'],
+                  ['vol', `${state.selectedVolumeCode} 전체`],
+                  ['due', `복습 (${dueIds.length})`],
+                  ['starred', `별표 (${starredIds.length})`],
+                ] as const
+              ).map(([k, lbl]) => {
+                const active = blinkScope === k;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setBlinkScope(k)}
+                    className={`relative shrink-0 pb-2.5 text-[13px] font-bold transition-colors ${
+                      active ? 'text-[var(--ink)]' : 'text-[var(--muted)]'
+                    }`}
+                  >
+                    {lbl}
+                    {active && (
+                      <span className="absolute right-0 bottom-0 left-0 h-[2px] bg-[var(--accent)]" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <BlinkPlayer
+              session={standaloneBlinkSession}
+              wordsMap={wordsData.words}
+              state={state}
+              onUpdateSettings={updateSettings}
+              onSetStatus={setQuickStatus}
+              onToggleStar={toggleStar}
+              standalone
+            />
+          </div>
+        )}
+
+        {tab === 'search' && (
+          <SearchView
+            wordsMap={wordsData.words}
+            state={state}
+            onToggleStar={toggleStar}
+          />
+        )}
+      </main>
+
+      {/* 하단 초심플 타이포그래피 4탭 바 */}
+      <nav
+        aria-label="단어장 메뉴"
+        className="fixed right-0 bottom-0 left-0 z-30 mx-auto max-w-[440px] border-t border-[var(--line)] bg-[var(--paper)]/95 px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-sm"
+      >
+        <div className="grid grid-cols-4">
+          <NavTab active={tab === 'decks'} label="목차" onClick={() => setTab('decks')} />
+          <NavTab
+            active={tab === 'srs'}
+            label="복습"
+            count={dueIds.length}
+            onClick={() => setTab('srs')}
+          />
+          <NavTab active={tab === 'blink'} label="깜빡이" onClick={() => setTab('blink')} />
+          <NavTab active={tab === 'search'} label="색인" onClick={() => setTab('search')} />
+        </div>
+      </nav>
+
+      {/* 풀스크린 학습 세션 */}
+      {session?.mode === 'list' && (
+        <HideMaskList
+          session={session}
+          wordsMap={wordsData.words}
+          state={state}
+          onSwitchMode={switchSessionMode}
+          onSetStatus={setQuickStatus}
+          onToggleStar={toggleStar}
+          onClose={() => setSession(null)}
+        />
+      )}
+
+      {session?.mode === 'swipe' && (
+        <SwipeCards
+          session={session}
+          wordsMap={wordsData.words}
+          state={state}
+          onSwitchMode={switchSessionMode}
+          onRateWord={rateWord}
+          onToggleStar={toggleStar}
+          onUpdateSettings={updateSettings}
+          onClose={() => setSession(null)}
+        />
+      )}
+
+      {session?.mode === 'blink' && (
+        <BlinkPlayer
+          session={session}
+          wordsMap={wordsData.words}
+          state={state}
+          onSwitchMode={switchSessionMode}
+          onUpdateSettings={updateSettings}
+          onSetStatus={setQuickStatus}
+          onToggleStar={toggleStar}
+          onClose={() => setSession(null)}
+        />
+      )}
+
+      {(session?.mode === 'quiz' || session?.mode === 'cloze' || session?.mode === 'match') && (
+        <QuizModes
+          session={session}
+          wordsMap={wordsData.words}
+          state={state}
+          onSwitchMode={switchSessionMode}
+          onRateWord={rateWord}
+          onClose={() => setSession(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+const NavTab: React.FC<{
+  active: boolean;
+  label: string;
+  count?: number;
+  onClick: () => void;
+}> = ({ active, label, count, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className="flex flex-col items-center justify-center gap-1 py-0.5"
+  >
+    <span
+      className={`inline-flex items-center gap-1 text-[13px] font-bold transition-colors ${
+        active ? 'text-[var(--ink)]' : 'text-[var(--muted)]'
+      }`}
+    >
+      {label}
+      {count !== undefined && count > 0 && (
+        <span className="font-mono-num text-[11px] font-semibold text-[var(--accent)]">
+          {count > 99 ? '99+' : count}
+        </span>
+      )}
+    </span>
+    <span
+      className="h-1 w-1 rounded-full transition-opacity"
+      style={{
+        backgroundColor: 'var(--accent)',
+        opacity: active ? 1 : 0,
+      }}
+    />
+  </button>
+);
