@@ -18,6 +18,7 @@ function defaultState(): VocaState {
   return {
     todayDate: todayStr(),
     todayCount: 0,
+    todayWordIds: [],
     streak: 0,
     lastStudyDate: null,
     totalReviews: 0,
@@ -31,6 +32,7 @@ function defaultState(): VocaState {
       blinkPauseSec: 1.5,
       blinkReadExample: false,
       blinkDirection: 'en-ko',
+      autoAdvance: false,
     },
     selectedSectionId: 'foundation',
     selectedVolumeCode: 'V01',
@@ -49,12 +51,32 @@ function loadState(): VocaState {
       ...parsed,
       todayDate: today,
       todayCount: parsed.todayDate === today ? parsed.todayCount ?? 0 : 0,
+      todayWordIds: parsed.todayDate === today ? parsed.todayWordIds ?? [] : [],
       progress: parsed.progress ?? {},
       settings: { ...base.settings, ...(parsed.settings ?? {}) },
     };
   } catch {
     return defaultState();
   }
+}
+
+/** 오늘 처음 공부한 단어만 '오늘 학습' 수에 더한다 */
+function bumpToday(prev: VocaState, wordId: string): Pick<VocaState, 'todayDate' | 'todayCount' | 'todayWordIds'> {
+  const t = todayStr();
+  const sameDay = prev.todayDate === t;
+  const ids = sameDay ? prev.todayWordIds ?? [] : [];
+  if (ids.includes(wordId)) {
+    return { todayDate: t, todayCount: sameDay ? prev.todayCount : ids.length, todayWordIds: ids };
+  }
+  const nextIds = [...ids, wordId];
+  return { todayDate: t, todayCount: nextIds.length, todayWordIds: nextIds };
+}
+
+/** 백업 파일에서 읽은 기록이 이 앱의 기록 형식인지 대략 확인 */
+export function isValidBackup(x: unknown): x is Partial<VocaState> {
+  if (!x || typeof x !== 'object') return false;
+  const o = x as Record<string, unknown>;
+  return typeof o.progress === 'object' && o.progress !== null && typeof o.settings === 'object';
 }
 
 function bumpStreak(prev: VocaState): Pick<VocaState, 'streak' | 'lastStudyDate'> {
@@ -106,13 +128,11 @@ export function useVocaStore() {
     setState((prev) => {
       const now = Date.now();
       const updated = reviewWordFsrs(prev.progress[wordId], wordId, rating, now);
-      const t = todayStr();
       const streakPatch = bumpStreak(prev);
       return {
         ...prev,
         ...streakPatch,
-        todayDate: t,
-        todayCount: (prev.todayDate === t ? prev.todayCount : 0) + 1,
+        ...bumpToday(prev, wordId),
         totalReviews: prev.totalReviews + 1,
         progress: {
           ...prev.progress,
@@ -136,6 +156,7 @@ export function useVocaStore() {
               stability: Math.max(7, existing.stability),
               dueAt: now + 7 * 24 * 60 * 60 * 1000,
               lastReviewedAt: now,
+              lastRating: 'good',
             }
           : status === 'unknown'
             ? {
@@ -146,20 +167,20 @@ export function useVocaStore() {
                 intervalDays: 0,
                 dueAt: now,
                 lastReviewedAt: now,
+                lastRating: 'again',
               }
             : {
                 ...existing,
                 status: 'learning',
                 dueAt: now + 24 * 60 * 60 * 1000,
                 lastReviewedAt: now,
+                lastRating: 'hard',
               };
-      const t = todayStr();
       const streakPatch = bumpStreak(prev);
       return {
         ...prev,
         ...streakPatch,
-        todayDate: t,
-        todayCount: (prev.todayDate === t ? prev.todayCount : 0) + 1,
+        ...bumpToday(prev, wordId),
         totalReviews: prev.totalReviews + 1,
         progress: {
           ...prev.progress,
@@ -193,8 +214,24 @@ export function useVocaStore() {
     }));
   }, []);
 
+  /** 백업 파일로 기록을 통째로 되살린다 */
+  const importState = useCallback((data: Partial<VocaState>) => {
+    const base = defaultState();
+    const today = todayStr();
+    setState({
+      ...base,
+      ...data,
+      todayDate: today,
+      todayCount: data.todayDate === today ? data.todayCount ?? 0 : 0,
+      todayWordIds: data.todayDate === today ? data.todayWordIds ?? [] : [],
+      progress: data.progress ?? {},
+      settings: { ...base.settings, ...(data.settings ?? {}) },
+    });
+  }, []);
+
   return {
     state,
+    importState,
     updateSettings,
     selectVolume,
     rateWord,

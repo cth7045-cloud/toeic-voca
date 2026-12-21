@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { isLearned } from '../lib/fsrs';
 import { ArrowRight, ChevronRight } from 'lucide-react';
 import type {
   ActiveDeckSession,
@@ -46,7 +47,7 @@ export const DecksView: React.FC<DecksViewProps> = ({
   const countMastered = (wordIds: string[]) => {
     let m = 0;
     for (const id of wordIds) {
-      if (state.progress[id]?.status === 'mastered') m += 1;
+      if (isLearned(state.progress[id])) m += 1;
     }
     return m;
   };

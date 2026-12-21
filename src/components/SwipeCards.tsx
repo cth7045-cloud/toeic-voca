@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isLearned } from '../lib/fsrs';
 import { ChevronLeft, ChevronRight, RotateCcw, Star, Volume2 } from 'lucide-react';
 import { StudyHeader } from './StudyHeader';
 import { WordNotes } from './WordNotes';
@@ -67,7 +68,7 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
   }, [session.id, baseIds]);
 
   const unmemorizedIds = useMemo(
-    () => baseIds.filter((id) => state.progress[id]?.status !== 'mastered'),
+    () => baseIds.filter((id) => !isLearned(state.progress[id])),
     [baseIds, state.progress],
   );
 
@@ -240,7 +241,7 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
 
   if (done) {
     const remainingUnmemorized = baseIds.filter(
-      (id) => state.progress[id]?.status !== 'mastered',
+      (id) => !isLearned(state.progress[id]),
     );
     return (
       <div className="fixed inset-0 z-50 mx-auto flex max-w-[440px] flex-col border-x border-[var(--line)] bg-[var(--paper)] text-[var(--ink)]">
@@ -329,7 +330,7 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
 
   const prog = state.progress[word.id];
   const isStarred = Boolean(prog?.starred);
-  const isMastered = prog?.status === 'mastered';
+  const isMastered = isLearned(prog);
   const isUnknown = prog?.status === 'unknown';
 
   const hideMeaning = maskMode === 'meaning' && !revealed;

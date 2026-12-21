@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { isLearned } from '../lib/fsrs';
 import { Check, Star, Volume2, X } from 'lucide-react';
 import { StudyHeader } from './StudyHeader';
 import { WordNotes } from './WordNotes';
@@ -44,11 +45,11 @@ export const HideMaskList: React.FC<HideMaskListProps> = ({
 
   const visibleWords = useMemo(() => {
     if (!onlyUnmemorized) return words;
-    return words.filter((w) => state.progress[w.id]?.status !== 'mastered');
+    return words.filter((w) => !isLearned(state.progress[w.id]));
   }, [words, onlyUnmemorized, state.progress]);
 
   const unmemorizedCount = useMemo(
-    () => words.filter((w) => state.progress[w.id]?.status !== 'mastered').length,
+    () => words.filter((w) => !isLearned(state.progress[w.id])).length,
     [words, state.progress],
   );
 
@@ -104,7 +105,7 @@ export const HideMaskList: React.FC<HideMaskListProps> = ({
       <div className="flex-1 divide-y divide-[var(--line)] overflow-y-auto pb-12">
         {visibleWords.map((w, idx) => {
           const prog = state.progress[w.id];
-          const isMastered = prog?.status === 'mastered';
+          const isMastered = isLearned(prog);
           const isUnknown = prog?.status === 'unknown';
           const isStarred = Boolean(prog?.starred);
           const peeked = Boolean(peekIds[w.id]);

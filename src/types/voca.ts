@@ -93,6 +93,8 @@ export interface WordProgress {
   lapses: number;
   dueAt: number;
   lastReviewedAt: number | null;
+  /** 마지막으로 누른 평가 (모름/애매/외웠음). 진도 계산에 쓴다. */
+  lastRating?: FsrsRating;
 }
 
 export interface VocaSettings {
@@ -104,11 +106,15 @@ export interface VocaSettings {
   blinkPauseSec: number;
   blinkReadExample: boolean;
   blinkDirection: 'en-ko' | 'ko-en';
+  /** 퀴즈·빈칸에서 맞히면 1초 뒤 자동으로 다음 문제 */
+  autoAdvance: boolean;
 }
 
 export interface VocaState {
   todayDate: string;
   todayCount: number;
+  /** 오늘 학습한 단어 ID (같은 단어는 하루에 한 번만 센다) */
+  todayWordIds: string[];
   streak: number;
   lastStudyDate: string | null;
   totalReviews: number;

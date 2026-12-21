@@ -21,8 +21,9 @@ export function createWordProgress(wordId: string, now = Date.now()): WordProgre
 /**
  * FSRS-lite 간격 반복 스케줄러 (Stability S / Difficulty D 기반)
  * - 모름(again): 10분 후 재복습, status='unknown', 난이도(D) 상승
- * - 애매(hard): 1일(또는 S*1.2) 후 복습, status='learning'
- * - 외움/완벽(good): 1일 → 3일 → 7일 → S*(1 + (11 - D)*0.22) 확장, reps>=3 시 mastered
+ * - 애매(hard): 1일(또는 간격*1.25) 후 복습, status='learning'
+ * - 외움/완벽(good): 3일 → 7일 → 14일 → S*(1 + (11 - D)*0.22) 확장, 3회 이상·간격 7일 이상이면 mastered(완벽 암기)
+ *   (애매보다 항상 간격이 길도록 첫 '외웠음'도 3일)
  */
 export function reviewWordFsrs(
   prev: WordProgress | undefined,
@@ -54,11 +55,11 @@ export function reviewWordFsrs(
     reps += 1;
     difficulty = Math.max(1.5, Number((difficulty - 0.35).toFixed(2)));
     if (reps === 1) {
-      intervalDays = 1;
-    } else if (reps === 2) {
       intervalDays = 3;
-    } else if (reps === 3) {
+    } else if (reps === 2) {
       intervalDays = 7;
+    } else if (reps === 3) {
+      intervalDays = 14;
     } else {
       const mult = 1 + (11 - difficulty) * 0.22;
       intervalDays = Math.min(180, Math.max(7, Math.round(Math.max(stability, intervalDays) * mult)));
@@ -78,7 +79,18 @@ export function reviewWordFsrs(
     lapses,
     dueAt,
     lastReviewedAt: now,
+    lastRating: rating,
   };
+}
+
+/** 진도에 '외운 단어'로 세는지: 마지막 평가가 외웠음이거나 완벽 암기 상태 */
+export function isLearned(p: WordProgress | undefined): boolean {
+  if (!p) return false;
+  if (p.status === 'mastered') return true;
+  if (p.status === 'unknown') return false;
+  if (p.lastRating) return p.lastRating === 'good';
+  // 예전 기록(lastRating 없음): 외웠음을 한 번 이상 눌러 간격이 생긴 단어
+  return p.reps >= 1 && p.intervalDays >= 1 && p.difficulty < 5;
 }
 
 export function previewIntervalLabel(
