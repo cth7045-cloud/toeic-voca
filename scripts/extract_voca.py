@@ -179,7 +179,8 @@ def detect_page_layout(page: pymupdf.Page, pno: int) -> dict[str, float]:
             continue
         for l in b["lines"]:
             y0 = l["bbox"][1]
-            if 120.0 <= y0 <= 760.0:
+            # 절의 마지막 쪽에 표제어가 1~2개만 맨 위에 남는 경우도 있으므로 본문 추출 범위(60~780) 전체를 본다
+            if 60.0 <= y0 <= 780.0:
                 xs.append(l["bbox"][0])
 
     # 본문이 좌측(56.7 + 178.6)에 있는지 우측(206.9 + 328.8)에 있는지 카운트
@@ -317,7 +318,15 @@ def _merge_col_rows(lines: list[VLine]) -> list[VLine]:
     return out
 
 
-VOCAB_HEAD_RE = re.compile(r"^([A-Za-z][A-Za-z0-9\s\-/'’().~,…]+?)\s+\[([a-zA-Z.,/\s]+)\]$")
+# 품사 칸 안에 괄호가 한 번 더 들어간 경우도 표제어로 인정 (예: "stack [v. (p.p. stacked)]", "shelf [n. (pl. shelves)]")
+POS_BODY = r"(?:[a-zA-Z.,/\s'’\-]|\([^()\[\]]*\))+"
+VOCAB_HEAD_RE = re.compile(r"^([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9\s\-/'’().~,…]+?)\s+\[(" + POS_BODY + r")\]$")
+POS_ONLY_RE = re.compile(r"^\[(" + POS_BODY + r")\]$")
+# 품사 대괄호가 줄 끝에서 닫히지 않고 다음 줄로 넘어간 경우 (예: "public transportation [n." + "phr.]")
+HEAD_OPEN_RE = re.compile(r"^([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9\s\-/'’().~,…]+?)\s+\[(" + POS_BODY + r")$")
+POS_CLOSE_RE = re.compile(r"^(" + POS_BODY + r")\]$")
+# 표제어가 길어 두 줄로 꺾인 경우의 첫 줄 (영문만, 대괄호 없음)
+WRAPPED_HEAD_FIRST_RE = re.compile(r"^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9\s\-/'’().~,…]*$")
 NOTE_PREFIXES = (
     "파생", "연어", "동의", "반의", "혼동", "복수형", "패러프레이징", "주의",
     "격식", "약어", "표현", "용법", "참고", "발음", "연음", "과거", "불가산",
@@ -342,11 +351,17 @@ def split_ipa(raw: str) -> tuple[str, str]:
 def looks_like_english_sentence(txt: str) -> bool:
     if not txt or len(txt) < 10:
         return False
-    if txt.startswith(NOTE_PREFIXES):
+    # 메모 머리말("Part 2", "LC ...")로 시작하면 예문이 아님. 단, "Partners ..."처럼 단어 일부만 같은 경우는 예문
+    for pre in NOTE_PREFIXES:
+        if txt.startswith(pre) and (len(txt) == len(pre) or not txt[len(pre)].isalpha()):
+            return False
+    # 예문 끝에 붙은 짧은 한글 괄호 주석은 허용 (예: "He is putting on a hard hat. (동작)")
+    core = re.sub(r"\s*\([^()]*\)\s*$", "", txt) if txt.endswith(")") else txt
+    if not core:
         return False
-    latin = sum(1 for c in txt if "a" <= c.lower() <= "z")
-    hangul = sum(1 for c in txt if is_hangul(c))
-    return latin >= 8 and hangul == 0 and txt[-1] in ".?!"
+    latin = sum(1 for c in core if "a" <= c.lower() <= "z")
+    hangul = sum(1 for c in core if is_hangul(c))
+    return latin >= 8 and hangul == 0 and core[-1] in ".?!"
 
 
 def parse_vocab_page_range(doc: pymupdf.Document, start_pno: int, end_pno: int) -> list[dict[str, Any]]:
@@ -357,15 +372,80 @@ def parse_vocab_page_range(doc: pymupdf.Document, start_pno: int, end_pno: int) 
         left_lines, right_lines = extract_vocab_page_lines(doc[pno - 1], pno)
         page_heads: list[dict[str, Any]] = []
 
+        category_ys: list[float] = []  # 카테고리 제목 줄 높이 (같은 높이의 오른쪽 조각은 단어 설명이 아님)
+        pending_first: VLine | None = None  # 두 줄로 꺾인 표제어의 첫 줄
+        pending_open: re.Match[str] | None = None  # 품사 대괄호가 다음 줄에서 닫히는 표제어
         for l in left_lines:
             txt = l.text
             if "VOCABULARY APPENDIX" in txt or "절 단어장" in txt or txt.startswith("총 "):
+                pending_first = None
                 continue
             cat_m = re.match(r"^\d+\.\s+(.+?)\s*\(\d+어\)$", txt)
             if cat_m:
                 current_category = cat_m.group(1).strip()
+                category_ys.append(l.y0)
+                pending_first = None
                 continue
+            cat_split = re.match(r"^\d+\.\s+([가-힣].*)$", txt)
+            if cat_split and "[" not in txt:
+                # 카테고리 제목이 오른쪽 칸까지 이어진 경우: 같은 높이의 오른쪽 조각을 붙여 완성
+                tail = " ".join(r.text for r in right_lines if abs(r.y0 - l.y0) <= 3.5)
+                full = normalize_chars(txt + tail)
+                full = re.sub(r"\s*\(\d+어\)\s*$", "", full)
+                full = re.sub(r"^\d+\.\s+", "", full)
+                current_category = full.strip(" (")
+                category_ys.append(l.y0)
+                pending_first = None
+                continue
+
+            # 두 줄 표제어: 첫 줄(영문) 다음 줄이 "[품사]"만 있거나 "나머지 단어 [품사]"인 경우
+            if pending_first is not None and pending_open is None and (l.y0 - pending_first.y0) <= 18.0:
+                pos_only = POS_ONLY_RE.match(txt)
+                head_tail = VOCAB_HEAD_RE.match(txt)
+                if pos_only or head_tail:
+                    if pos_only:
+                        word = pending_first.text.strip()
+                        pos = f"[{pos_only.group(1).strip()}]"
+                    else:
+                        word = normalize_chars(pending_first.text + " " + head_tail.group(1))
+                        pos = f"[{head_tail.group(2).strip()}]"
+                    page_heads.append({
+                        "y0": pending_first.y0,
+                        "word": word,
+                        "pos": pos,
+                        "category": current_category,
+                        "ipa_lines": [],
+                        "right_lines": [],
+                    })
+                    pending_first = None
+                    continue
+            if pending_first is not None and pending_open is not None and (l.y0 - pending_first.y0) <= 18.0:
+                close_m = POS_CLOSE_RE.match(txt)
+                if close_m:
+                    page_heads.append({
+                        "y0": pending_first.y0,
+                        "word": pending_open.group(1).strip(),
+                        "pos": f"[{normalize_chars(pending_open.group(2) + ' ' + close_m.group(1))}]",
+                        "category": current_category,
+                        "ipa_lines": [],
+                        "right_lines": [],
+                    })
+                    pending_first = None
+                    pending_open = None
+                    continue
+            pending_first = None
+            pending_open = None
+
+            open_m = HEAD_OPEN_RE.match(txt)
+            if open_m and not VOCAB_HEAD_RE.match(txt):
+                pending_first = l
+                pending_open = open_m
+                continue
+
             head_m = VOCAB_HEAD_RE.match(txt)
+            # "US [fer] / UK [feə]" 같은 발음기호 줄은 표제어가 아님
+            if head_m and head_m.group(1).strip() in ("US", "UK", "AU", "AUS", "CA"):
+                head_m = None
             if head_m:
                 word = head_m.group(1).strip()
                 pos = f"[{head_m.group(2).strip()}]"
@@ -377,10 +457,11 @@ def parse_vocab_page_range(doc: pymupdf.Document, start_pno: int, end_pno: int) 
                     "ipa_lines": [],
                     "right_lines": [],
                 })
-            elif page_heads:
-                # 2줄짜리 긴 숙어 표제어 보정 (예: 첫 줄 영문 + 둘째 줄 "[v. phr.]")
-                if re.match(r"^\[[a-zA-Z.,/\s]+\]$", txt) and not page_heads[-1]["ipa_lines"]:
-                    continue
+                continue
+            if WRAPPED_HEAD_FIRST_RE.match(txt) and not txt.startswith(("US", "UK")):
+                pending_first = l
+                continue
+            if page_heads:
                 if "[" in txt or "US" in txt or "UK" in txt or "/" in txt:
                     page_heads[-1]["ipa_lines"].append(txt)
 
@@ -391,6 +472,9 @@ def parse_vocab_page_range(doc: pymupdf.Document, start_pno: int, end_pno: int) 
                 continue
             # 첫 번째 표제어보다 위에 위치한 카테고리 헤더/제목 꼬리는 제외
             if rl.y0 < page_heads[0]["y0"] - 4.0:
+                continue
+            # 카테고리 제목이 오른쪽 칸으로 넘어온 꼬리 조각(예: ")", "연어 (9어)")은 제외
+            if any(abs(rl.y0 - cy) <= 3.5 for cy in category_ys):
                 continue
             # 카테고리 제목 라인(예: "1. 핵심 명사 ... (10어)", "호 (9어)", "0어)") 제외
             if (
@@ -462,6 +546,13 @@ def parse_vocab_page_range(doc: pymupdf.Document, start_pno: int, end_pno: int) 
     return entries
 
 
+# 이전 voca_words.json의 단어(소문자) → ID. main()에서 채운다.
+PREVIOUS_IDS: dict[str, str] = {}
+
+# 절마다 달라질 수 있는 칸 (WordEntry.senses[절ID]에 보관)
+SENSE_FIELDS = ("pos", "ipaUs", "ipaUk", "meaning", "notes", "example", "category")
+
+
 def slugify(text: str) -> str:
     s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     if not s:
@@ -477,7 +568,7 @@ def extract_volume_vocabs(
 ) -> list[dict[str, Any]]:
     """
     한 권(PDF)의 모든 절 단어장을 추출해 절(Deck) 리스트 반환.
-    - 제0장(수준 진단·안내)은 제외 (제1장부터 본문 전 절 추출)
+    - 제0장(수준 진단·안내)을 포함해 교재의 모든 절 단어장을 추출
     """
     doc = pymupdf.open(str(pdf_path))
     toc = doc.get_toc()
@@ -528,9 +619,7 @@ def extract_volume_vocabs(
     decks: list[dict[str, Any]] = []
 
     for idx, sec in enumerate(flat_sections):
-        # V01 제0장(학습 진단·안내) 제외
-        if sec["chapterNumber"] == 0:
-            continue
+        # 제0장(학습 진단·안내)도 교재에 단어장이 있으므로 그대로 포함한다.
 
         body_p = sec["bodyStartPage"]
         prev_body_p = flat_sections[idx - 1]["bodyStartPage"] if idx > 0 else 1
@@ -562,17 +651,23 @@ def extract_volume_vocabs(
                     wobj["freq"] = len(wobj["volumes"])
                 if deck_id not in wobj["sections"]:
                     wobj["sections"].append(deck_id)
-                # 더 풍부한 메타데이터(UK IPA, 예문, 연어)가 있으면 보강
+                # 기본값(첫 출현)은 비어 있는 칸만 채운다. 다른 권·절의 설명을 섞지 않는다.
+                if not wobj["ipaUs"] and entry["ipaUs"]:
+                    wobj["ipaUs"] = entry["ipaUs"]
                 if not wobj["ipaUk"] and entry["ipaUk"]:
                     wobj["ipaUk"] = entry["ipaUk"]
-                if not wobj["example"] and entry["example"]:
-                    wobj["example"] = entry["example"]
-                if len(entry["notes"]) > len(wobj["notes"]):
-                    wobj["notes"] = entry["notes"]
+                # 같은 단어라도 절마다 교재 설명(뜻·품사·참고·예문)이 다를 수 있으므로 절별로 따로 보관
+                sense = {k: entry[k] for k in SENSE_FIELDS}
+                base = {k: wobj[k] for k in SENSE_FIELDS}
+                if sense != base:
+                    wobj.setdefault("senses", {})[deck_id] = sense
             else:
-                wid = f"w-{slugify(key)}"
+                # 이미 배포된 데이터의 단어 ID를 그대로 쓴다 (사용자 학습 기록이 단어 ID로 저장되므로)
+                wid = PREVIOUS_IDS.get(key) or f"w-{slugify(key)}"
                 if wid in words_store:
                     wid = f"{wid}-{len(words_store)}"
+                    while wid in words_store or wid in PREVIOUS_IDS.values():
+                        wid = wid + "x"
                 word_key_to_id[key] = wid
                 words_store[wid] = {
                     "id": wid,
@@ -626,6 +721,14 @@ def main() -> None:
 
     words_store: dict[str, Any] = {}
     word_key_to_id: dict[str, str] = {}
+    prev_words_path = out_dir / "voca_words.json"
+    if prev_words_path.exists():
+        try:
+            prev = json.loads(prev_words_path.read_text(encoding="utf-8"))
+            for w in prev.get("words", {}).values():
+                PREVIOUS_IDS.setdefault(w["word"].lower().strip(), w["id"])
+        except Exception:
+            pass
     decks_by_vol: dict[str, list[dict[str, Any]]] = {}
 
     for code, pdf_path in sorted(found_pdfs.items()):
@@ -697,6 +800,10 @@ def main() -> None:
                 ex = w.get("example", "")
                 if ex and ex in ko_map:
                     w["exampleKo"] = ko_map[ex]
+                for sense in w.get("senses", {}).values():
+                    sex = sense.get("example", "")
+                    if sex and sex in ko_map:
+                        sense["exampleKo"] = ko_map[sex]
         except Exception:
             pass
 

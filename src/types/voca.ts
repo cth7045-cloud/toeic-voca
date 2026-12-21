@@ -2,6 +2,18 @@ export type AccentCode = 'US' | 'UK' | 'AU';
 export type FsrsRating = 'again' | 'hard' | 'good';
 export type StudyMode = 'list' | 'swipe' | 'blink' | 'quiz' | 'cloze' | 'match';
 
+/** 같은 단어라도 권·절마다 교재 단어장의 설명이 다를 수 있어 절 ID별로 보관한다. */
+export interface WordSense {
+  pos: string;
+  ipaUs: string;
+  ipaUk: string;
+  meaning: string;
+  notes: string;
+  example: string;
+  exampleKo?: string;
+  category: string;
+}
+
 export interface WordEntry {
   id: string;
   word: string;
@@ -16,6 +28,8 @@ export interface WordEntry {
   freq: number;
   volumes: string[];
   sections: string[];
+  /** 절 ID(예: "V12-1.1") → 그 절 단어장의 설명. 기본값(첫 출현)과 다를 때만 들어 있다. */
+  senses?: Record<string, WordSense>;
 }
 
 export interface DeckNode {

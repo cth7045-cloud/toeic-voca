@@ -8,6 +8,7 @@ import { QuizModes } from './components/QuizModes';
 import { SrsHubView } from './components/SrsHubView';
 import { SearchView } from './components/SearchView';
 import { isWordDue } from './lib/fsrs';
+import { wordsMapForSession } from './lib/senses';
 import { stopSpeaking } from './lib/tts';
 import { useVocaStore } from './store/useVocaStore';
 import type {
@@ -255,6 +256,13 @@ export default function App() {
     [session, tab],
   );
 
+  // 절 단어장으로 들어간 세션에서는 그 절 교재 단어장의 뜻·설명을 보여 준다
+  const sessionWordsMap = useMemo(() => {
+    if (!wordsData) return null;
+    if (!session) return wordsData.words;
+    return wordsMapForSession(wordsData.words, session.id, session.wordIds);
+  }, [wordsData, session]);
+
   if (error) {
     return (
       <div className="mx-auto flex min-h-screen max-w-[440px] flex-col items-center justify-center px-6 text-center">
@@ -401,7 +409,7 @@ export default function App() {
       {session?.mode === 'list' && (
         <HideMaskList
           session={session}
-          wordsMap={wordsData.words}
+          wordsMap={sessionWordsMap ?? wordsData.words}
           state={state}
           onSwitchMode={switchSessionMode}
           onSetStatus={setQuickStatus}
@@ -413,7 +421,7 @@ export default function App() {
       {session?.mode === 'swipe' && (
         <SwipeCards
           session={session}
-          wordsMap={wordsData.words}
+          wordsMap={sessionWordsMap ?? wordsData.words}
           state={state}
           onSwitchMode={switchSessionMode}
           onRateWord={rateWord}
@@ -426,7 +434,7 @@ export default function App() {
       {session?.mode === 'blink' && (
         <BlinkPlayer
           session={session}
-          wordsMap={wordsData.words}
+          wordsMap={sessionWordsMap ?? wordsData.words}
           state={state}
           onSwitchMode={switchSessionMode}
           onUpdateSettings={updateSettings}
@@ -439,7 +447,7 @@ export default function App() {
       {(session?.mode === 'quiz' || session?.mode === 'cloze' || session?.mode === 'match') && (
         <QuizModes
           session={session}
-          wordsMap={wordsData.words}
+          wordsMap={sessionWordsMap ?? wordsData.words}
           state={state}
           onSwitchMode={switchSessionMode}
           onRateWord={rateWord}
