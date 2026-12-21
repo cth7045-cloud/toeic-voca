@@ -1,31 +1,21 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowRight, Volume2 } from 'lucide-react';
-import { isWordDue } from '../lib/fsrs';
-import { ACCENT_META, speakWord } from '../lib/tts';
-import type {
-  AccentCode,
-  ActiveDeckSession,
-  VocaSettings,
-  VocaState,
-  WordEntry,
-} from '../types/voca';
+import React, { useMemo } from 'react';
+import { ArrowRight } from 'lucide-react';
+import { isLearned, isWordDue } from '../lib/fsrs';
+import type { ActiveDeckSession, VocaState, WordEntry } from '../types/voca';
 
 interface SrsHubViewProps {
   wordsMap: Record<string, WordEntry>;
   state: VocaState;
   onLaunchSession: (session: ActiveDeckSession) => void;
-  onUpdateSettings: (patch: Partial<VocaSettings>) => void;
-  onResetProgress: () => void;
+  onOpenSettings: () => void;
 }
 
 export const SrsHubView: React.FC<SrsHubViewProps> = ({
   wordsMap,
   state,
   onLaunchSession,
-  onUpdateSettings,
-  onResetProgress,
+  onOpenSettings,
 }) => {
-  const [confirmReset, setConfirmReset] = useState(false);
 
   const buckets = useMemo(() => {
     const now = Date.now();
@@ -39,7 +29,7 @@ export const SrsHubView: React.FC<SrsHubViewProps> = ({
       if (isWordDue(p, now)) due.push(p.wordId);
       if (p.status === 'unknown') unknown.push(p.wordId);
       if (p.starred) starred.push(p.wordId);
-      if (p.status === 'mastered') mastered.push(p.wordId);
+      if (isLearned(p)) mastered.push(p.wordId);
     }
     return { due, unknown, starred, mastered };
   }, [state.progress, wordsMap]);
@@ -48,7 +38,7 @@ export const SrsHubView: React.FC<SrsHubViewProps> = ({
     {
       id: 'srs-due',
       code: '01',
-      title: '오늘 FSRS 복습',
+      title: '오늘 복습',
       sub: '망각 직전 우선 출제',
       ids: buckets.due,
       accent: 'var(--accent)',
@@ -75,18 +65,18 @@ export const SrsHubView: React.FC<SrsHubViewProps> = ({
     <div className="pb-24">
       {/* 상단 숫자 마스트헤드 */}
       <div className="border-b border-[var(--line-strong)] px-5 pt-6 pb-5">
-        <span className="font-mono-num text-[11px] tracking-[0.12em] text-[var(--muted)]">
-          FSRS SPACED REPETITION
+        <span className="text-[11.5px] font-semibold tracking-[0.06em] text-[var(--muted)]">
+          간격 반복 복습
         </span>
         <div className="mt-2 flex items-baseline justify-between">
           <h2 className="font-editorial text-[34px] font-semibold leading-none text-[var(--ink)]">
             {buckets.mastered.length}
             <span className="ml-1.5 font-sans text-[14px] font-bold text-[var(--muted)]">
-              단어 완벽 암기
+              단어 외움
             </span>
           </h2>
           <span className="font-mono-num text-[12px] text-[var(--muted)]">
-            STREAK {state.streak}D · {state.totalReviews}회
+            {state.streak}일 연속 · 복습 {state.totalReviews}회
           </span>
         </div>
       </div>
@@ -133,129 +123,24 @@ export const SrsHubView: React.FC<SrsHubViewProps> = ({
         ))}
       </div>
 
-      {/* 미니멀 음성 & 목표 설정 리스트 */}
-      <div className="divide-y divide-[var(--line)] px-5 pt-4">
-        <div className="flex items-center justify-between py-3.5">
-          <span className="text-[13.5px] font-bold text-[var(--ink)]">발음 억양</span>
-          <div className="flex items-center gap-3">
-            {(['US', 'UK', 'AU'] as AccentCode[]).map((ac) => (
-              <button
-                key={ac}
-                type="button"
-                onClick={() => onUpdateSettings({ accent: ac })}
-                className={`font-mono-num text-[12.5px] font-semibold ${
-                  state.settings.accent === ac
-                    ? 'text-[var(--accent)] underline underline-offset-4'
-                    : 'text-[var(--muted)]'
-                }`}
-              >
-                {ac} {ACCENT_META[ac].ko}
-              </button>
-            ))}
-            <button
-              type="button"
-              aria-label="발음 테스트"
-              onClick={() =>
-                speakWord('schedule, invoice, itinerary, postpone', {
-                  accent: state.settings.accent,
-                  rate: state.settings.speechRate,
-                })
-              }
-              className="text-[var(--ink)] hover:text-[var(--accent)]"
-            >
-              <Volume2 className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between py-3.5">
-          <span className="text-[13.5px] font-bold text-[var(--ink)]">재생 속도</span>
-          <div className="font-mono-num flex gap-3.5 text-[12.5px]">
-            {[0.85, 1.0, 1.15].map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => onUpdateSettings({ speechRate: r })}
-                className={`font-semibold ${
-                  state.settings.speechRate === r
-                    ? 'text-[var(--accent)] underline underline-offset-4'
-                    : 'text-[var(--muted)]'
-                }`}
-              >
-                {r}x
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between py-3.5">
-          <span className="text-[13.5px] font-bold text-[var(--ink)]">일일 목표</span>
-          <div className="font-mono-num flex gap-3.5 text-[12.5px]">
-            {[30, 50, 100].map((g) => (
-              <button
-                key={g}
-                type="button"
-                onClick={() => onUpdateSettings({ dailyGoalWords: g })}
-                className={`font-semibold ${
-                  state.settings.dailyGoalWords === g
-                    ? 'text-[var(--accent)] underline underline-offset-4'
-                    : 'text-[var(--muted)]'
-                }`}
-              >
-                {g}단어
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between py-3.5">
-          <span className="text-[13.5px] font-bold text-[var(--ink)]">카드 자동 발음</span>
-          <button
-            type="button"
-            onClick={() => onUpdateSettings({ autoSpeak: !state.settings.autoSpeak })}
-            className="font-mono-num text-[12.5px] font-semibold"
-            style={{ color: state.settings.autoSpeak ? 'var(--accent)' : 'var(--muted)' }}
-          >
-            {state.settings.autoSpeak ? 'ON' : 'OFF'}
-          </button>
-        </div>
-
-        <div className="py-4">
-          {!confirmReset ? (
-            <button
-              type="button"
-              onClick={() => setConfirmReset(true)}
-              className="text-[12.5px] font-medium text-[var(--muted)] underline underline-offset-4 hover:text-[var(--accent)]"
-            >
-              암기 기록 초기화
-            </button>
-          ) : (
-            <div className="flex items-center justify-between">
-              <span className="text-[12.5px] font-bold text-[var(--accent)]">
-                모든 기록을 지울까요?
-              </span>
-              <div className="flex gap-3 text-[12.5px] font-bold">
-                <button
-                  type="button"
-                  onClick={() => setConfirmReset(false)}
-                  className="text-[var(--muted)]"
-                >
-                  취소
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onResetProgress();
-                    setConfirmReset(false);
-                  }}
-                  className="text-[var(--accent)] underline underline-offset-4"
-                >
-                  초기화
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+      {/* 숫자 설명 */}
+      <div className="space-y-2 px-5 pt-4 text-[12px] leading-relaxed text-[var(--muted)]">
+        <p>
+          <b className="text-[var(--ink-soft)]">외운 단어</b>는 카드에서 &lsquo;외웠음&rsquo;을 눌렀거나
+          퀴즈에서 맞힌 단어 수예요. 나중에 &lsquo;모름&rsquo;이나 &lsquo;애매&rsquo;를 누르면 다시 빠집니다.
+        </p>
+        <p>
+          <b className="text-[var(--ink-soft)]">오늘 복습</b>은 잊어버릴 때쯤 다시 보도록 날짜가 돌아온 단어예요.
+          &lsquo;외웠음&rsquo;은 3일, 7일, 14일 뒤로 점점 멀어지고, &lsquo;애매&rsquo;는 1일 뒤,
+          &lsquo;모름&rsquo;은 10분 뒤에 다시 나옵니다.
+        </p>
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="pt-1 text-[12.5px] font-semibold text-[var(--ink-soft)] underline underline-offset-4 hover:text-[var(--accent)]"
+        >
+          발음·하루 목표·백업 설정 열기
+        </button>
       </div>
     </div>
   );

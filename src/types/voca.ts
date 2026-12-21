@@ -30,6 +30,9 @@ export interface WordEntry {
   sections: string[];
   /** 절 ID(예: "V12-1.1") → 그 절 단어장의 설명. 기본값(첫 출현)과 다를 때만 들어 있다. */
   senses?: Record<string, WordSense>;
+  /** 절별 설명으로 바꿔 보여 줄 때, 원래(첫 출현) 뜻·품사를 함께 들고 다닌다 */
+  baseMeaning?: string;
+  basePos?: string;
 }
 
 export interface DeckNode {

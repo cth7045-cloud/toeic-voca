@@ -34,6 +34,76 @@ function shuffleDeterministic<T>(arr: T[], seedKey: string): T[] {
   return copy;
 }
 
+/** 풀 때마다 순서가 달라지도록 매번 새로 섞는다 */
+function shuffleRandom<T>(arr: T[]): T[] {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+const newSeed = () => Math.random().toString(36).slice(2);
+
+/** 보기에서 품사를 알려 주는 표시(불가산, 가산, 복수, U, C)는 빼서 답이 드러나지 않게 함 */
+const GIVEAWAY_TAG_RE = /\s*\((?:불가산|가산|복수형?|U|C)\)/g;
+export function cleanOptionMeaning(meaning: string): string {
+  return meaning.replace(GIVEAWAY_TAG_RE, '').replace(/\s{2,}/g, ' ').trim();
+}
+
+/** [n.], [v. phr.], [vt.] 같은 품사 표기를 n / v / adj 같은 큰 묶음으로 */
+function posGroup(pos: string): string {
+  const m = pos.toLowerCase().match(/[a-z]+/);
+  const g = m ? m[0] : '';
+  if (g === 'vi' || g === 'vt') return 'v';
+  return g;
+}
+
+/** 정답 처리 뒤 자동으로 다음 문제로 넘어가기 (설정에서 켰을 때만) */
+function useAutoAdvance(active: boolean, onAdvance: () => void) {
+  const cbRef = useRef(onAdvance);
+  cbRef.current = onAdvance;
+  useEffect(() => {
+    if (!active) return;
+    const t = window.setTimeout(() => cbRef.current(), 1000);
+    return () => window.clearTimeout(t);
+  }, [active]);
+}
+
+/** 숫자 1~4로 보기 고르기, Enter로 다음 */
+function useChoiceKeys(
+  enabled: boolean,
+  count: number,
+  answered: boolean,
+  onPick: (i: number) => void,
+  onNext: () => void,
+) {
+  const pickRef = useRef(onPick);
+  const nextRef = useRef(onNext);
+  pickRef.current = onPick;
+  nextRef.current = onNext;
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+      if (!answered && /^[1-9]$/.test(e.key)) {
+        const i = Number(e.key) - 1;
+        if (i < count) {
+          e.preventDefault();
+          pickRef.current(i);
+        }
+      } else if (answered && e.key === 'Enter') {
+        e.preventDefault();
+        nextRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [enabled, count, answered]);
+}
+
 export const QuizModes: React.FC<QuizModesProps> = ({
   session,
   wordsMap,
@@ -120,7 +190,8 @@ const SpeedQuizMode: React.FC<{
   onClose: () => void;
 }> = ({ session, poolWords, fallbackPool, state, onSwitchMode, onRateWord, onClose }) => {
   const [quizType, setQuizType] = useState<'en-ko' | 'ko-en' | 'audio'>('en-ko');
-  const [queue, setQueue] = useState<WordEntry[]>(() => poolWords.slice(0, 20));
+  const [runSeed, setRunSeed] = useState(newSeed);
+  const [queue, setQueue] = useState<WordEntry[]>(() => shuffleRandom(poolWords).slice(0, 20));
   const [idx, setIdx] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
   const [combo, setCombo] = useState(0);
@@ -143,25 +214,35 @@ const SpeedQuizMode: React.FC<{
     if (!cur) return { list: [] as WordEntry[], answerIdx: 0 };
     const others = shuffleDeterministic(
       fallbackPool.filter((w) => w.id !== cur.id && w.meaning !== cur.meaning),
-      `${cur.id}-${idx}-${quizType}`,
+      `${runSeed}-${cur.id}-${idx}-${quizType}`,
     ).slice(0, 3);
-    const combined = shuffleDeterministic([cur, ...others], `${cur.id}-opts-${idx}`);
+    const combined = shuffleDeterministic([cur, ...others], `${runSeed}-${cur.id}-opts-${idx}`);
     return { list: combined, answerIdx: combined.findIndex((w) => w.id === cur.id) };
-  }, [cur, fallbackPool, idx, quizType]);
+  }, [cur, fallbackPool, idx, quizType, runSeed]);
+
+  const answered = selected !== null;
+  const goNextQuestion = () => setIdx((i) => i + 1);
+  useAutoAdvance(
+    Boolean(state.settings.autoAdvance) && !finished && answered && selected === choices.answerIdx,
+    goNextQuestion,
+  );
+  const pickRef = useRef<(i: number) => void>(() => {});
+  useChoiceKeys(!finished, choices.list.length, answered, (i) => pickRef.current(i), goNextQuestion);
 
   if (finished) {
     const acc = totalAnswered ? Math.round((correctCnt / totalAnswered) * 100) : 100;
     return (
       <EditorialDone
         session={session}
-        headline="Quiz finished."
+        headline="퀴즈 완료"
         aLabel="정확도"
         aVal={`${acc}%`}
-        bLabel="최고 콤보"
+        bLabel="최고 연속 정답"
         bVal={`${maxCombo}`}
         onSwitchMode={onSwitchMode}
         onRetry={() => {
-          setQueue(poolWords.slice(0, 20));
+          setRunSeed(newSeed());
+          setQueue(shuffleRandom(poolWords).slice(0, 20));
           setIdx(0);
           setCombo(0);
           setMaxCombo(0);
@@ -194,6 +275,7 @@ const SpeedQuizMode: React.FC<{
       setQueue((prev) => [...prev, cur]);
     }
   };
+  pickRef.current = handlePick;
 
   return (
     <div className="fixed inset-0 z-50 mx-auto flex max-w-[440px] flex-col border-x border-[var(--line)] bg-[var(--paper)] text-[var(--ink)]">
@@ -233,7 +315,7 @@ const SpeedQuizMode: React.FC<{
         </div>
         {combo >= 2 && (
           <span className="font-mono-num text-[11.5px] font-semibold text-[var(--accent)]">
-            {combo} STREAK
+            {combo}연속 정답
           </span>
         )}
       </div>
@@ -264,7 +346,7 @@ const SpeedQuizMode: React.FC<{
 
           {quizType === 'ko-en' && (
             <h2 className="mt-3 text-[26px] font-bold leading-snug text-[var(--ink)]">
-              {cur.meaning}
+              {cleanOptionMeaning(cur.meaning)}
             </h2>
           )}
 
@@ -314,10 +396,10 @@ const SpeedQuizMode: React.FC<{
                 className="flex w-full items-baseline gap-4 px-2 py-4 text-left transition-colors hover:bg-[var(--subtle)]/60"
               >
                 <span className="font-mono-num text-[11.5px] text-[var(--muted)]">
-                  0{oi + 1}
+                  {oi + 1}
                 </span>
                 <span className={`${quizType === 'ko-en' ? 'font-editorial text-[21px]' : 'text-[15.5px]'} font-bold`}>
-                  {quizType === 'ko-en' ? opt.word : opt.meaning}
+                  {quizType === 'ko-en' ? opt.word : cleanOptionMeaning(opt.meaning)}
                 </span>
               </button>
             );
@@ -337,7 +419,7 @@ const SpeedQuizMode: React.FC<{
             className="font-mono-num text-[11.5px] font-semibold tracking-[0.08em]"
             style={{ color: isOk ? 'var(--olive)' : 'var(--accent)' }}
           >
-            {isOk ? 'CORRECT' : 'RETRY QUEUED'}
+            {isOk ? '정답' : '오답 · 이 단어는 뒤에서 한 번 더 나와요'}
           </p>
           <p className="mt-1 text-[14px] font-bold text-[var(--ink)]">
             {cur.word} — {cur.meaning}
@@ -349,7 +431,7 @@ const SpeedQuizMode: React.FC<{
           )}
           <button
             type="button"
-            onClick={() => setIdx((i) => i + 1)}
+            onClick={goNextQuestion}
             className="archival-btn mt-3.5 w-full bg-[var(--ink)] py-3 text-[14px] font-bold text-[var(--paper)]"
           >
             다음 단어
@@ -370,9 +452,10 @@ const ClozeContextMode: React.FC<{
   onRateWord: (wordId: string, rating: FsrsRating) => void;
   onClose: () => void;
 }> = ({ session, poolWords, fallbackPool, state, onSwitchMode, onRateWord, onClose }) => {
+  const [runSeed, setRunSeed] = useState(newSeed);
   const clozeItems = useMemo(() => {
     const valid: { entry: WordEntry; blanked: string }[] = [];
-    for (const w of poolWords) {
+    for (const w of shuffleDeterministic(poolWords, runSeed)) {
       if (!w.example || w.word.includes(' ') || w.word.length < 3) continue;
       const re = new RegExp(`\\b${w.word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
       if (!re.test(w.example)) continue;
@@ -380,9 +463,13 @@ const ClozeContextMode: React.FC<{
       if (valid.length >= 15) break;
     }
     return valid;
-  }, [poolWords]);
+  }, [poolWords, runSeed]);
 
   const [queue, setQueue] = useState(clozeItems);
+  useEffect(() => {
+    setQueue(clozeItems);
+  }, [clozeItems]);
+  const [hintShown, setHintShown] = useState(false);
   const [idx, setIdx] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
   const [correctCnt, setCorrectCnt] = useState(0);
@@ -393,27 +480,71 @@ const ClozeContextMode: React.FC<{
 
   const choices = useMemo(() => {
     if (!cur) return { list: [] as WordEntry[], answerIdx: 0 };
-    const others = shuffleDeterministic(
-      fallbackPool.filter((w) => w.id !== cur.entry.id && !w.word.includes(' ')),
-      `${cur.entry.id}-cl-${idx}`,
-    ).slice(0, 3);
-    const combined = shuffleDeterministic([cur.entry, ...others], `${cur.entry.id}-cl-o-${idx}`);
+    const candidates = fallbackPool.filter(
+      (w) =>
+        w.id !== cur.entry.id &&
+        !w.word.includes(' ') &&
+        w.word.toLowerCase() !== cur.entry.word.toLowerCase(),
+    );
+    // 같은 품사끼리 보기를 만들어서 품사만 보고 답을 고를 수 없게 함
+    const group = posGroup(cur.entry.pos);
+    const samePos = candidates.filter((w) => posGroup(w.pos) === group);
+    const base = shuffleDeterministic(samePos, `${runSeed}-${cur.entry.id}-cl-${idx}`).slice(0, 3);
+    const others =
+      base.length >= 3
+        ? base
+        : [
+            ...base,
+            ...shuffleDeterministic(
+              candidates.filter((w) => !base.includes(w)),
+              `${runSeed}-${cur.entry.id}-cl2-${idx}`,
+            ).slice(0, 3 - base.length),
+          ];
+    const combined = shuffleDeterministic(
+      [cur.entry, ...others],
+      `${runSeed}-${cur.entry.id}-cl-o-${idx}`,
+    );
     return { list: combined, answerIdx: combined.findIndex((w) => w.id === cur.entry.id) };
-  }, [cur, fallbackPool, idx]);
+  }, [cur, fallbackPool, idx, runSeed]);
+
+  useEffect(() => {
+    setHintShown(false);
+  }, [idx]);
+
+  const answered = selected !== null;
+  const goNextQuestion = () => {
+    setSelected(null);
+    setIdx((i) => i + 1);
+  };
+  useAutoAdvance(
+    Boolean(state.settings.autoAdvance) &&
+      !finished &&
+      answered &&
+      selected === choices.answerIdx,
+    goNextQuestion,
+  );
+  const pickRef = useRef<(i: number) => void>(() => {});
+  useChoiceKeys(
+    clozeItems.length > 0 && !finished,
+    choices.list.length,
+    answered,
+    (i) => pickRef.current(i),
+    goNextQuestion,
+  );
 
   if (!clozeItems.length || finished) {
     const acc = totalAnswered ? Math.round((correctCnt / totalAnswered) * 100) : 100;
     return (
       <EditorialDone
         session={session}
-        headline={clozeItems.length ? 'Context mastered.' : 'No cloze items.'}
+        headline={clozeItems.length ? '빈칸 문제 완료' : '빈칸 문제로 낼 예문이 없어요'}
         aLabel="정확도"
         aVal={`${acc}%`}
         bLabel="문장 수"
         bVal={`${clozeItems.length}`}
         onSwitchMode={onSwitchMode}
         onRetry={() => {
-          setQueue(clozeItems);
+          setRunSeed(newSeed());
           setIdx(0);
           setSelected(null);
           setCorrectCnt(0);
@@ -438,6 +569,7 @@ const ClozeContextMode: React.FC<{
     else setQueue((prev) => [...prev, cur]);
     speakWord(cur.entry.example, { accent: state.settings.accent, rate: state.settings.speechRate });
   };
+  pickRef.current = handlePick;
 
   return (
     <div className="fixed inset-0 z-50 mx-auto flex max-w-[440px] flex-col border-x border-[var(--line)] bg-[var(--paper)] text-[var(--ink)]">
@@ -455,9 +587,19 @@ const ClozeContextMode: React.FC<{
       />
 
       <div className="flex-1 overflow-y-auto px-5 pt-7 pb-40">
-        <span className="font-mono-num text-[11.5px] font-semibold text-[var(--accent)]">
-          HINT · {cur.entry.meaning} {cur.entry.pos}
-        </span>
+        {hintShown || answered ? (
+          <span className="text-[12px] font-semibold text-[var(--accent)]">
+            힌트 · {cur.entry.meaning} <span className="font-mono-num">{cur.entry.pos}</span>
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setHintShown(true)}
+            className="text-[12px] font-semibold text-[var(--muted)] underline underline-offset-4 hover:text-[var(--accent)]"
+          >
+            힌트 보기
+          </button>
+        )}
 
         <p className="font-editorial mt-4 border-b border-[var(--line-strong)] pb-6 text-[24px] leading-relaxed text-[var(--ink)]">
           {parts[0]}
@@ -524,7 +666,7 @@ const ClozeContextMode: React.FC<{
             className="font-mono-num text-[11.5px] font-semibold"
             style={{ color: isOk ? 'var(--olive)' : 'var(--accent)' }}
           >
-            {isOk ? 'CORRECT' : `ANSWER · ${cur.entry.word}`}
+            {isOk ? '정답' : `정답 · ${cur.entry.word}`}
           </p>
           {cur.entry.exampleKo && (
             <p className="mt-1 text-[13px] font-medium text-[var(--ink)]">{cur.entry.exampleKo}</p>
@@ -536,10 +678,7 @@ const ClozeContextMode: React.FC<{
           )}
           <button
             type="button"
-            onClick={() => {
-              setSelected(null);
-              setIdx((i) => i + 1);
-            }}
+            onClick={goNextQuestion}
             className="archival-btn mt-3.5 w-full bg-[var(--ink)] py-3 text-[14px] font-bold text-[var(--paper)]"
           >
             계속하기
@@ -559,14 +698,16 @@ const SpeedMatchMode: React.FC<{
   onRateWord: (wordId: string, rating: FsrsRating) => void;
   onClose: () => void;
 }> = ({ session, poolWords, state, onSwitchMode, onRateWord, onClose }) => {
+  const [runSeed, setRunSeed] = useState(newSeed);
   const rounds = useMemo(() => {
     const out: WordEntry[][] = [];
-    for (let i = 0; i < Math.min(poolWords.length, 20); i += 4) {
-      const slice = poolWords.slice(i, i + 4);
+    const picked = shuffleDeterministic(poolWords, runSeed).slice(0, 20);
+    for (let i = 0; i < picked.length; i += 4) {
+      const slice = picked.slice(i, i + 4);
       if (slice.length >= 2) out.push(slice);
     }
     return out;
-  }, [poolWords]);
+  }, [poolWords, runSeed]);
 
   const [rIdx, setRIdx] = useState(0);
   const [leftSel, setLeftSel] = useState<string | null>(null);
@@ -574,7 +715,7 @@ const SpeedMatchMode: React.FC<{
   const [errPair, setErrPair] = useState<[string, string] | null>(null);
   const [mistakes, setMistakes] = useState(0);
   const [elapsedMs, setElapsedMs] = useState(0);
-  const [startedAt] = useState(() => Date.now());
+  const [startedAt, setStartedAt] = useState(() => Date.now());
 
   const done = rIdx >= rounds.length;
   const curRound = rounds[rIdx] ?? [];
@@ -586,21 +727,24 @@ const SpeedMatchMode: React.FC<{
   }, [done, startedAt]);
 
   const rightList = useMemo(
-    () => shuffleDeterministic(curRound, `${session.id}-m-${rIdx}`),
-    [curRound, session.id, rIdx],
+    () => shuffleDeterministic(curRound, `${runSeed}-m-${rIdx}`),
+    [curRound, runSeed, rIdx],
   );
 
   if (done) {
     return (
       <EditorialDone
         session={session}
-        headline="Matched."
-        aLabel="소요 시간"
-        aVal={`${(elapsedMs / 1000).toFixed(1)}s`}
+        headline="짝맞추기 완료"
+        aLabel="걸린 시간"
+        aVal={`${(elapsedMs / 1000).toFixed(1)}초`}
         bLabel="실수"
         bVal={`${mistakes}`}
         onSwitchMode={onSwitchMode}
         onRetry={() => {
+          setRunSeed(newSeed());
+          setStartedAt(Date.now());
+          setElapsedMs(0);
           setRIdx(0);
           setMatched([]);
           setMistakes(0);
@@ -639,7 +783,7 @@ const SpeedMatchMode: React.FC<{
     <div className="fixed inset-0 z-50 mx-auto flex max-w-[440px] flex-col border-x border-[var(--line)] bg-[var(--paper)] text-[var(--ink)]">
       <StudyHeader
         session={session}
-        rightText={`${(elapsedMs / 1000).toFixed(1)}s · R${rIdx + 1}/${rounds.length}`}
+        rightText={`${(elapsedMs / 1000).toFixed(1)}초 · ${rIdx + 1}/${rounds.length}라운드`}
         onSwitchMode={onSwitchMode}
         onClose={onClose}
       />
@@ -712,7 +856,7 @@ const SpeedMatchMode: React.FC<{
                   isDone ? 'opacity-40' : ''
                 } ${isErr ? 'animate-shake' : ''}`}
               >
-                {w.meaning}
+                {cleanOptionMeaning(w.meaning)}
               </button>
             );
           })}
@@ -734,10 +878,10 @@ const EditorialDone: React.FC<{
   onClose: () => void;
 }> = ({ session, headline, aLabel, aVal, bLabel, bVal, onSwitchMode, onRetry, onClose }) => (
   <div className="fixed inset-0 z-50 mx-auto flex max-w-[440px] flex-col border-x border-[var(--line)] bg-[var(--paper)] text-[var(--ink)]">
-    <StudyHeader session={session} rightText="DONE" onSwitchMode={onSwitchMode} onClose={onClose} />
+    <StudyHeader session={session} rightText="완료" onSwitchMode={onSwitchMode} onClose={onClose} />
     <div className="flex flex-1 flex-col items-start justify-center px-7">
-      <span className="font-mono-num text-[11px] tracking-[0.15em] text-[var(--accent)]">
-        COMPLETE
+      <span className="text-[11.5px] font-semibold tracking-[0.08em] text-[var(--accent)]">
+        학습 완료
       </span>
       <h2 className="font-editorial mt-2 text-[36px] font-semibold text-[var(--ink)]">{headline}</h2>
       <p className="mt-1 text-[13px] text-[var(--muted)]">{session.title}</p>

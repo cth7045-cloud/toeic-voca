@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Search, Star, Volume2, X } from 'lucide-react';
 import { WordNotes } from './WordNotes';
+import { FreqBadge, OtherMeanings } from './OtherMeanings';
 import { speakWord } from '../lib/tts';
 import type { VocaState, WordEntry } from '../types/voca';
 
@@ -34,6 +35,16 @@ export const SearchView: React.FC<SearchViewProps> = ({ wordsMap, state, onToggl
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
+    // 검색어와 똑같은 단어 → 검색어로 시작하는 단어 → 나머지 순서로 보여 줌
+    const rank = (w: WordEntry): number => {
+      if (!q) return 0;
+      const word = w.word.toLowerCase();
+      if (word === q) return 0;
+      if (word.startsWith(q)) return 1;
+      if (word.split(/[\s/-]+/).some((part) => part.startsWith(q))) return 2;
+      if (word.includes(q)) return 3;
+      return 4;
+    };
     return allWords
       .filter((w) => {
         if (posFilter === 'freq' && w.freq < 2) return false;
@@ -48,6 +59,9 @@ export const SearchView: React.FC<SearchViewProps> = ({ wordsMap, state, onToggl
           w.volumes.some((v) => v.toLowerCase() === q)
         );
       })
+      .map((w, i) => ({ w, i, r: rank(w) }))
+      .sort((a, b) => a.r - b.r || a.i - b.i)
+      .map((x) => x.w)
       .slice(0, 80);
   }, [allWords, query, posFilter]);
 
@@ -108,13 +122,10 @@ export const SearchView: React.FC<SearchViewProps> = ({ wordsMap, state, onToggl
                       {w.word}
                     </span>
                     <span className="font-mono-num text-[11px] text-[var(--muted)]">{w.pos}</span>
-                    {w.freq >= 2 && (
-                      <span className="font-mono-num text-[10.5px] font-semibold text-[var(--accent)]">
-                        {w.freq}권 출현
-                      </span>
-                    )}
+                    {w.freq >= 2 && <FreqBadge freq={w.freq} className="text-[10.5px]" />}
                   </div>
                   <p className="mt-1.5 text-[14px] font-bold text-[var(--ink-soft)]">{w.meaning}</p>
+                  <OtherMeanings word={w} className="mt-1" />
                   {w.notes && (
                     <div className="mt-1.5">
                       <WordNotes notes={w.notes} compact />

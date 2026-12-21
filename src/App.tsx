@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Moon, Sun } from 'lucide-react';
+import { Moon, Settings, Sun } from 'lucide-react';
 import { DecksView } from './components/DecksView';
 import { HideMaskList } from './components/HideMaskList';
 import { SwipeCards } from './components/SwipeCards';
@@ -7,6 +7,7 @@ import { BlinkPlayer } from './components/BlinkPlayer';
 import { QuizModes } from './components/QuizModes';
 import { SrsHubView } from './components/SrsHubView';
 import { SearchView } from './components/SearchView';
+import { SettingsSheet } from './components/SettingsSheet';
 import { isWordDue } from './lib/fsrs';
 import { wordsMapForSession } from './lib/senses';
 import { stopSpeaking } from './lib/tts';
@@ -19,6 +20,63 @@ import type {
 } from './types/voca';
 
 type TabId = 'decks' | 'srs' | 'blink' | 'search';
+const TAB_IDS: TabId[] = ['decks', 'srs', 'blink', 'search'];
+const STUDY_MODES: StudyMode[] = ['list', 'swipe', 'blink', 'quiz', 'cloze', 'match'];
+
+/** 처음 열 때 주소 끝(#search, #study/V12-1.1/quiz 등)을 읽어 그 화면으로 바로 연다 */
+function parseInitialHash(hash: string): { tab: TabId; studyId?: string; mode?: StudyMode } {
+  const h = hash.replace(/^#/, '');
+  if ((TAB_IDS as string[]).includes(h)) return { tab: h as TabId };
+  const m = /^study\/([^/]+)\/([a-z]+)$/.exec(h);
+  if (m) {
+    const mode = (STUDY_MODES as string[]).includes(m[2]) ? (m[2] as StudyMode) : 'swipe';
+    let studyId = m[1];
+    try {
+      studyId = decodeURIComponent(m[1]);
+    } catch {
+      // 잘못된 주소는 그대로 둔다
+    }
+    return { tab: 'decks', studyId, mode };
+  }
+  return { tab: 'decks' };
+}
+
+/** 절 ID나 "V12-ALL"로 학습 세션을 다시 만든다 (주소로 바로 들어온 경우) */
+function sessionFromId(index: VocaIndexData, id: string, mode: StudyMode): ActiveDeckSession | null {
+  for (const sec of index.sections) {
+    for (const vol of sec.volumes) {
+      if (id === `${vol.code}-ALL` && vol.decks.length) {
+        return {
+          id,
+          title: `${vol.code} 전 범위`,
+          subtitle: vol.title,
+          wordIds: Array.from(new Set(vol.decks.flatMap((d) => d.wordIds))),
+          mode,
+        };
+      }
+      const deck = vol.decks.find((d) => d.id === id);
+      if (deck) {
+        return {
+          id: deck.id,
+          title: deck.title,
+          subtitle: `${deck.volumeCode} · ${deck.chapterTitle}`,
+          wordIds: deck.wordIds,
+          mode,
+        };
+      }
+    }
+  }
+  if (id === 'high-freq') {
+    return {
+      id,
+      title: '전 권 핵심 빈출 단어',
+      subtitle: `2권 이상 중복 출현 ${index.highFreqWordIds.length.toLocaleString()}단어`,
+      wordIds: index.highFreqWordIds.slice(0, 80),
+      mode,
+    };
+  }
+  return null;
+}
 
 interface NavHistoryState {
   lexikonNav: true;
@@ -42,6 +100,8 @@ export default function App() {
   const [tab, setTab] = useState<TabId>('decks');
   const [session, setSession] = useState<ActiveDeckSession | null>(null);
   const [blinkScope, setBlinkScope] = useState<'highfreq' | 'due' | 'starred' | 'vol'>('highfreq');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const pendingStudyRef = useRef<{ id: string; mode: StudyMode } | null>(null);
 
   // 브라우저·안드로이드 뒤로가기 히스토리 스택 동기화
   const historyIdxRef = useRef(0);
@@ -57,15 +117,20 @@ export default function App() {
         sessionOriginIdxRef.current = existing.session ? Math.max(0, existing.idx - 1) : null;
       }
     } else {
+      const initial = parseInitialHash(window.location.hash);
       const rootState: NavHistoryState = {
         lexikonNav: true,
         idx: 0,
-        tab: 'decks',
+        tab: initial.tab,
         session: null,
       };
-      window.history.replaceState(rootState, '', buildNavHash('decks', null));
+      window.history.replaceState(rootState, '', buildNavHash(initial.tab, null));
       historyIdxRef.current = 0;
       sessionOriginIdxRef.current = null;
+      if (initial.tab !== 'decks') setTab(initial.tab);
+      if (initial.studyId && initial.mode) {
+        pendingStudyRef.current = { id: initial.studyId, mode: initial.mode };
+      }
     }
 
     const handlePopState = (e: PopStateEvent) => {
@@ -148,6 +213,7 @@ export default function App() {
 
   const {
     state,
+    importState,
     updateSettings,
     selectVolume,
     rateWord,
@@ -190,6 +256,15 @@ export default function App() {
     };
   }, []);
 
+  // 주소로 특정 절 학습 화면에 바로 들어온 경우, 데이터를 불러온 뒤 그 세션을 연다
+  useEffect(() => {
+    const pending = pendingStudyRef.current;
+    if (!pending || !indexData) return;
+    pendingStudyRef.current = null;
+    const restored = sessionFromId(indexData, pending.id, pending.mode);
+    if (restored) launchSession(restored);
+  }, [indexData, launchSession]);
+
   const dueIds = useMemo(() => {
     const now = Date.now();
     const map = wordsData?.words;
@@ -208,7 +283,7 @@ export default function App() {
   const standaloneBlinkSession = useMemo<ActiveDeckSession | null>(() => {
     if (!indexData) return null;
     if (blinkScope === 'due' && dueIds.length > 0) {
-      return { id: 'tab-due', title: '오늘 FSRS 복습', subtitle: '자동 재생', wordIds: dueIds, mode: 'blink' };
+      return { id: 'tab-due', title: '오늘 복습', subtitle: '자동 재생', wordIds: dueIds, mode: 'blink' };
     }
     if (blinkScope === 'starred' && starredIds.length > 0) {
       return { id: 'tab-star', title: '별표 단어장', subtitle: '자동 재생', wordIds: starredIds, mode: 'blink' };
@@ -224,7 +299,7 @@ export default function App() {
     }
     return {
       id: 'tab-highfreq',
-      title: '전 권 핵심 빈출 TOP',
+      title: '전 권 핵심 빈출 단어',
       subtitle: '2권 이상 중복 출현',
       wordIds: indexData.highFreqWordIds.slice(0, 80),
       mode: 'blink',
@@ -276,7 +351,7 @@ export default function App() {
     return (
       <div className="mx-auto flex min-h-screen max-w-[440px] flex-col items-center justify-center gap-3">
         <span className="font-mono-num text-[12px] tracking-[0.2em] text-[var(--muted)]">
-          LOADING LEXIKON...
+          단어장을 불러오는 중…
         </span>
       </div>
     );
@@ -291,7 +366,7 @@ export default function App() {
             LEXIKON
           </h1>
           <span className="font-mono-num text-[10.5px] text-[var(--muted)]">
-            TOEIC {indexData.stats.loadedVolumes}V
+            토익 {indexData.stats.loadedVolumes}권
           </span>
         </div>
 
@@ -305,6 +380,15 @@ export default function App() {
               {state.todayCount}/{state.settings.dailyGoalWords}단어
             </span>
           </div>
+
+          <button
+            type="button"
+            aria-label="설정"
+            onClick={() => setSettingsOpen(true)}
+            className="text-[var(--ink-soft)] transition-colors hover:text-[var(--ink)]"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
 
           <button
             type="button"
@@ -332,8 +416,7 @@ export default function App() {
             wordsMap={wordsData.words}
             state={state}
             onLaunchSession={launchSession}
-            onUpdateSettings={updateSettings}
-            onResetProgress={resetProgress}
+            onOpenSettings={() => setSettingsOpen(true)}
           />
         )}
 
@@ -404,6 +487,16 @@ export default function App() {
           <NavTab active={tab === 'search'} label="색인" onClick={() => navigateTab('search')} />
         </div>
       </nav>
+
+      {settingsOpen && (
+        <SettingsSheet
+          state={state}
+          onUpdateSettings={updateSettings}
+          onImportState={importState}
+          onResetProgress={resetProgress}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
 
       {/* 풀스크린 학습 세션 */}
       {session?.mode === 'list' && (

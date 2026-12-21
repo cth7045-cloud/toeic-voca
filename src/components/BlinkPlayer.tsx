@@ -242,8 +242,8 @@ export const BlinkPlayer: React.FC<BlinkPlayerProps> = ({
                 )}
               </div>
             ) : (
-              <p className="font-mono-num pt-3 text-[11.5px] tracking-[0.06em] text-[var(--muted)]">
-                RECALL WINDOW · {state.settings.blinkPauseSec}S
+              <p className="pt-3 text-[12px] font-medium text-[var(--muted)]">
+                떠올려 보세요 · {state.settings.blinkPauseSec}초
               </p>
             )}
           </div>
@@ -350,7 +350,7 @@ export const BlinkPlayer: React.FC<BlinkPlayerProps> = ({
           className="font-semibold"
           style={{ color: state.settings.blinkReadExample ? 'var(--accent)' : 'var(--muted)' }}
         >
-          예문 {state.settings.blinkReadExample ? 'ON' : 'OFF'}
+          예문 읽기 {state.settings.blinkReadExample ? '켜짐' : '꺼짐'}
         </button>
       </div>
     </div>
@@ -364,7 +364,7 @@ export const BlinkPlayer: React.FC<BlinkPlayerProps> = ({
     <div className="fixed inset-0 z-50 mx-auto flex max-w-[440px] flex-col border-x border-[var(--line)] bg-[var(--paper)] text-[var(--ink)]">
       <StudyHeader
         session={session}
-        rightText="AUDIO"
+        rightText="자동 재생"
         onSwitchMode={(m) => {
           setPlaying(false);
           stopSpeaking();

@@ -107,6 +107,33 @@ html.dark {
 .swipe-card {
   touch-action: pan-y;
   will-change: transform;
+  backface-visibility: hidden;
+}
+
+/* 다음 카드는 오른쪽에서, 이전 카드는 왼쪽에서 미끄러져 들어옴 */
+@keyframes cardInRight {
+  from { opacity: 0; transform: translate3d(36%, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes cardInLeft {
+  from { opacity: 0; transform: translate3d(-36%, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.animate-card-in-right {
+  animation: cardInRight 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-card-in-left {
+  animation: cardInLeft 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-card-in-right,
+  .animate-card-in-left {
+    animation-duration: 0.01s;
+  }
 }
 
 @keyframes eqPulse {

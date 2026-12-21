@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lexikon-voca-v5';
+const CACHE_NAME = 'lexikon-voca-v6';
 const PRECACHE = [
   '/',
   '/index.html',

@@ -3,6 +3,7 @@ import { isLearned } from '../lib/fsrs';
 import { Check, Star, Volume2, X } from 'lucide-react';
 import { StudyHeader } from './StudyHeader';
 import { WordNotes } from './WordNotes';
+import { FreqBadge } from './OtherMeanings';
 import { speakWord } from '../lib/tts';
 import type {
   ActiveDeckSession,
@@ -147,11 +148,7 @@ export const HideMaskList: React.FC<HideMaskListProps> = ({
                       {w.word}
                     </button>
                     <span className="font-mono-num text-[10.5px] text-[var(--muted)]">{w.pos}</span>
-                    {w.freq >= 3 && (
-                      <span className="font-mono-num text-[10px] font-semibold text-[var(--accent)]">
-                        ×{w.freq}
-                      </span>
-                    )}
+                    {w.freq >= 2 && <FreqBadge freq={w.freq} className="text-[10px]" />}
                   </div>
 
                   <div className="mt-1.5 flex items-baseline gap-2 pl-5">

@@ -10,6 +10,15 @@ import type {
   VolumeNode,
 } from '../types/voca';
 
+/** "LC Part 1·2 1편 (개념·기초)" → "P1·2 1편", "기초 브릿지 2편 (출제 패턴)" → "기초 2편" */
+function volumeSubtitle(title: string): string {
+  return title
+    .replace(/\s*\(.*\)\s*$/, '')
+    .replace(/^기초 브릿지\s*/, '기초 ')
+    .replace(/^(?:LC|RC)\s*Part\s*/, 'P')
+    .trim();
+}
+
 interface DecksViewProps {
   indexData: VocaIndexData;
   state: VocaState;
@@ -122,13 +131,16 @@ export const DecksView: React.FC<DecksViewProps> = ({
               key={vol.code}
               type="button"
               onClick={() => onSelectVolume(vol.sectionId, vol.code)}
-              className={`font-mono-num shrink-0 px-2.5 py-1 text-[12px] font-semibold tracking-tight transition-colors ${
+              className={`flex shrink-0 flex-col items-center px-2.5 py-1 leading-tight transition-colors ${
                 active
                   ? 'bg-[var(--ink)] text-[var(--paper)]'
                   : 'text-[var(--muted)] hover:text-[var(--ink)]'
               }`}
             >
-              {vol.code}
+              <span className="font-mono-num text-[12px] font-semibold tracking-tight">{vol.code}</span>
+              <span className="mt-0.5 text-[9.5px] font-medium whitespace-nowrap opacity-80">
+                {volumeSubtitle(vol.title)}
+              </span>
             </button>
           );
         })}
@@ -139,7 +151,7 @@ export const DecksView: React.FC<DecksViewProps> = ({
         <div className="border-b border-[var(--line-strong)] px-5 pt-6 pb-5">
           <div className="font-mono-num flex items-center justify-between text-[11px] uppercase tracking-[0.08em] text-[var(--muted)]">
             <span>
-              VOL. {activeVolume.short} — {activeVolume.deckCount} SECTIONS
+              {activeVolume.short} · {activeVolume.deckCount}개 절
             </span>
             <span>
               {activeVolMastered}/{activeVolume.uniqueWordCount}단어
@@ -175,7 +187,7 @@ export const DecksView: React.FC<DecksViewProps> = ({
                 onClick={() =>
                   onLaunchSession({
                     id: 'high-freq',
-                    title: '전 권 핵심 빈출 TOP',
+                    title: '전 권 핵심 빈출 단어',
                     subtitle: `2권 이상 중복 출현 ${indexData.highFreqWordIds.length.toLocaleString()}단어`,
                     wordIds: indexData.highFreqWordIds.slice(0, 80),
                     mode: 'swipe',

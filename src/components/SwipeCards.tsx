@@ -3,6 +3,7 @@ import { isLearned } from '../lib/fsrs';
 import { ChevronLeft, ChevronRight, RotateCcw, Star, Volume2 } from 'lucide-react';
 import { StudyHeader } from './StudyHeader';
 import { WordNotes } from './WordNotes';
+import { FreqBadge, OtherMeanings } from './OtherMeanings';
 import { previewIntervalLabel } from '../lib/fsrs';
 import { speakWord, stopSpeaking } from '../lib/tts';
 import type {
@@ -51,12 +52,45 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
   const [revealed, setRevealed] = useState(false);
   const [animDir, setAnimDir] = useState<'next' | 'prev' | null>(null);
 
-  const [dragX, setDragX] = useState(0);
-  const [isDragging, setIsDragging] = useState(false);
+  // 드래그 중에는 React 상태를 건드리지 않고 카드 transform만 직접 바꿔서 끊김 없이 따라오게 함
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef(false);
+  const dragXRef = useRef(0);
+  const rafRef = useRef<number | null>(null);
+  const flyingRef = useRef(false);
+  const flyTimerRef = useRef<number | null>(null);
   const startXRef = useRef(0);
   const startYRef = useRef(0);
+  const samplesRef = useRef<{ x: number; t: number }[]>([]);
   const movedRef = useRef(false);
   const horizontalLockRef = useRef<boolean | null>(null);
+
+  const applyCardTransform = useCallback((x: number, animate: boolean, ms = 220) => {
+    const el = cardRef.current;
+    if (!el) return;
+    el.style.transition = animate
+      ? `transform ${ms}ms cubic-bezier(0.22, 1, 0.36, 1), opacity ${ms}ms ease`
+      : 'none';
+    el.style.transform = `translate3d(${x}px, 0, 0) rotate(${x * 0.02}deg)`;
+  }, []);
+
+  const resetDrag = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    draggingRef.current = false;
+    dragXRef.current = 0;
+    horizontalLockRef.current = null;
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      if (flyTimerRef.current !== null) window.clearTimeout(flyTimerRef.current);
+    },
+    [],
+  );
 
   // 세션이 바뀌면 큐 리셋
   useEffect(() => {
@@ -64,8 +98,8 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
     setIdx(0);
     setOnlyUnmemorized(false);
     setRevealed(false);
-    setDragX(0);
-  }, [session.id, baseIds]);
+    resetDrag();
+  }, [session.id, baseIds, resetDrag]);
 
   const unmemorizedIds = useMemo(
     () => baseIds.filter((id) => !isLearned(state.progress[id])),
@@ -79,7 +113,6 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
 
   useEffect(() => {
     setRevealed(false);
-    setDragX(0);
     if (word && state.settings.autoSpeak && maskMode !== 'word') {
       speakWord(word.word, {
         accent: state.settings.accent,
@@ -100,32 +133,50 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
   const goNext = useCallback(() => {
     if (idx >= queue.length) return;
     stopSpeaking();
+    resetDrag();
     setAnimDir('next');
-    setDragX(0);
     setRevealed(false);
     setIdx((i) => i + 1);
-  }, [idx, queue.length]);
+  }, [idx, queue.length, resetDrag]);
 
   const goPrev = useCallback(() => {
     if (idx <= 0) return;
     stopSpeaking();
+    resetDrag();
     setAnimDir('prev');
-    setDragX(0);
     setRevealed(false);
     setIdx((i) => i - 1);
-  }, [idx]);
+  }, [idx, resetDrag]);
+
+  // 카드를 민 방향으로 화면 밖까지 날려 보낸 뒤 다음(이전) 카드로 바꿈
+  const flyOut = useCallback(
+    (dir: 'next' | 'prev') => {
+      if (flyingRef.current) return;
+      const width = cardRef.current?.offsetWidth ?? 360;
+      flyingRef.current = true;
+      applyCardTransform(dir === 'next' ? -width * 1.25 : width * 1.25, true, 200);
+      if (cardRef.current) cardRef.current.style.opacity = '0';
+      flyTimerRef.current = window.setTimeout(() => {
+        flyTimerRef.current = null;
+        flyingRef.current = false;
+        if (dir === 'next') goNext();
+        else goPrev();
+      }, 190);
+    },
+    [applyCardTransform, goNext, goPrev],
+  );
 
   const commitRating = useCallback(
     (rating: FsrsRating) => {
       if (!curId) return;
       stopSpeaking();
       onRateWord(curId, rating);
+      resetDrag();
       setAnimDir('next');
-      setDragX(0);
       setRevealed(false);
       setIdx((i) => i + 1);
     },
-    [curId, onRateWord],
+    [curId, onRateWord, resetDrag],
   );
 
   // 키보드 좌/우 화살표 & 스페이스바 지원 (데스크톱/태블릿에서도 워드마스터처럼 넘기기)
@@ -173,6 +224,7 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (flyingRef.current) return;
     if ((e.target as HTMLElement).closest('button')) return;
     // 모바일 OS 화면 가장자리 뒤로가기 제스처 영역(양끝 22px)은 가로채지 않음
     if (e.pointerType === 'touch' && (e.clientX < 22 || e.clientX > window.innerWidth - 22)) {
@@ -180,14 +232,17 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
     }
     startXRef.current = e.clientX;
     startYRef.current = e.clientY;
+    samplesRef.current = [{ x: e.clientX, t: e.timeStamp }];
     movedRef.current = false;
     horizontalLockRef.current = null;
-    setIsDragging(true);
+    draggingRef.current = true;
+    dragXRef.current = 0;
+    applyCardTransform(0, false);
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDragging) return;
+    if (!draggingRef.current) return;
     const dx = e.clientX - startXRef.current;
     const dy = e.clientY - startYRef.current;
 
@@ -197,26 +252,46 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
     if (horizontalLockRef.current === false) return;
 
     if (Math.abs(dx) > 8) movedRef.current = true;
+    const samples = samplesRef.current;
+    samples.push({ x: e.clientX, t: e.timeStamp });
+    if (samples.length > 6) samples.shift();
+
     // 첫 번째 카드에서 오른쪽으로 당길 때는 탄성 저항
-    if (idx === 0 && dx > 0) {
-      setDragX(dx * 0.25);
-    } else {
-      setDragX(dx);
+    dragXRef.current = idx === 0 && dx > 0 ? dx * 0.25 : dx;
+    if (rafRef.current === null) {
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        if (draggingRef.current) applyCardTransform(dragXRef.current, false);
+      });
     }
   };
 
-  const onPointerUp = () => {
-    if (!isDragging) return;
-    setIsDragging(false);
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
     horizontalLockRef.current = null;
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
 
-    // 왼쪽으로 밀면 다음 단어, 오른쪽으로 밀면 이전 단어 (워드마스터 페이지 넘김 방식)
-    if (dragX < -55) {
-      goNext();
-    } else if (dragX > 55 && idx > 0) {
-      goPrev();
+    const dx = dragXRef.current;
+    // 손을 뗄 때의 속도(px/ms): 짧게 휙 밀어도 넘어가도록
+    const samples = samplesRef.current;
+    const first = samples[0];
+    const elapsed = first ? e.timeStamp - first.t : 0;
+    const velocity = first && elapsed > 0 ? (e.clientX - first.x) / elapsed : 0;
+    const width = cardRef.current?.offsetWidth ?? 360;
+    const distance = width * 0.22;
+
+    // 왼쪽으로 밀면 다음 단어, 오른쪽으로 밀면 이전 단어
+    if (dx < -distance || (dx < -24 && velocity < -0.45)) {
+      flyOut('next');
+    } else if (idx > 0 && (dx > distance || (dx > 24 && velocity > 0.45))) {
+      flyOut('prev');
     } else {
-      setDragX(0);
+      dragXRef.current = 0;
+      applyCardTransform(0, true, 260);
     }
   };
 
@@ -252,11 +327,11 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
           onClose={onClose}
         />
         <div className="flex flex-1 flex-col items-start justify-center px-7">
-          <span className="font-mono-num text-[11px] tracking-[0.15em] text-[var(--accent)]">
-            DECK COMPLETE
+          <span className="text-[11.5px] font-semibold tracking-[0.08em] text-[var(--accent)]">
+            단어장 완료
           </span>
           <h2 className="font-editorial mt-2 text-[36px] font-semibold leading-tight text-[var(--ink)]">
-            Well done.
+            수고했어요.
           </h2>
           <p className="mt-1 text-[13.5px] text-[var(--muted)]">{session.title}</p>
 
@@ -337,8 +412,6 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
   const hideWord = maskMode === 'word' && !revealed;
   const showDetails = maskMode === 'none' || revealed;
 
-  const nextCueOpacity = Math.min(1, Math.max(0, (-dragX - 18) / 55));
-  const prevCueOpacity = idx > 0 ? Math.min(1, Math.max(0, (dragX - 18) / 55)) : 0;
   const progressPct = queue.length > 0 ? ((idx + 1) / queue.length) * 100 : 0;
 
   return (
@@ -435,48 +508,38 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
             />
           )}
 
-          {/* 활성 단어 카드 */}
+          {/* 활성 단어 카드: 바깥은 들어오는 동작, 안쪽은 손가락을 따라 움직이는 동작 */}
           <div
             key={`${curId}-${idx}`}
+            className={
+              animDir === 'next'
+                ? 'animate-card-in-right'
+                : animDir === 'prev'
+                  ? 'animate-card-in-left'
+                  : ''
+            }
+          >
+          <div
+            ref={cardRef}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerUp}
             onClick={handleCardTap}
-            style={{
-              transform: `translateX(${dragX}px) rotate(${dragX * 0.025}deg)`,
-              transition: isDragging ? 'none' : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
-            }}
-            className={`index-card swipe-card relative flex min-h-[380px] w-full cursor-pointer flex-col p-6 select-none ${
-              animDir === 'next' ? 'animate-fade-up' : ''
-            }`}
+            className="index-card swipe-card relative flex min-h-[380px] w-full cursor-pointer flex-col p-6 select-none"
           >
-            {/* 옆으로 밀 때 방향 안내 배지 */}
-            {nextCueOpacity > 0.05 && (
-              <div
-                style={{ opacity: nextCueOpacity, borderColor: 'var(--ink)', color: 'var(--ink)' }}
-                className="font-mono-num pointer-events-none absolute top-5 right-5 border px-2 py-0.5 text-[10.5px] font-semibold tracking-[0.1em]"
-              >
-                다음 단어 →
-              </div>
-            )}
-            {prevCueOpacity > 0.05 && (
-              <div
-                style={{ opacity: prevCueOpacity, borderColor: 'var(--ink)', color: 'var(--ink)' }}
-                className="font-mono-num pointer-events-none absolute top-5 left-5 border px-2 py-0.5 text-[10.5px] font-semibold tracking-[0.1em]"
-              >
-                ← 이전 단어
-              </div>
-            )}
 
             {/* 카드 상단 인덱스 헤더 */}
             <div className="font-mono-num flex items-center justify-between border-b border-[var(--line)] pb-3 text-[11px] text-[var(--muted)]">
               <div className="flex items-center gap-2">
-                <span>NO. {String(idx + 1).padStart(2, '0')}</span>
+                <span>{idx + 1}번째</span>
                 <span>·</span>
                 <span>{word.pos}</span>
                 {word.freq >= 2 && (
-                  <span className="font-semibold text-[var(--accent)]">· {word.freq}권 출현</span>
+                  <>
+                    <span>·</span>
+                    <FreqBadge freq={word.freq} />
+                  </>
                 )}
               </div>
 
@@ -533,6 +596,7 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
                         <p className="text-[22px] font-bold leading-snug text-[var(--ink)]">
                           {word.meaning}
                         </p>
+                        <OtherMeanings word={word} />
                         {word.notes && (
                           <div className="pt-0.5">
                             <WordNotes notes={word.notes} />
@@ -622,6 +686,7 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
                 </>
               )}
             </div>
+          </div>
           </div>
         </div>
       </div>
