@@ -173,6 +173,10 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button')) return;
+    // 모바일 OS 화면 가장자리 뒤로가기 제스처 영역(양끝 22px)은 가로채지 않음
+    if (e.pointerType === 'touch' && (e.clientX < 22 || e.clientX > window.innerWidth - 22)) {
+      return;
+    }
     startXRef.current = e.clientX;
     startYRef.current = e.clientY;
     movedRef.current = false;

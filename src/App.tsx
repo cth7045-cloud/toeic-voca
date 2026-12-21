@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import { DecksView } from './components/DecksView';
 import { HideMaskList } from './components/HideMaskList';
@@ -8,6 +8,7 @@ import { QuizModes } from './components/QuizModes';
 import { SrsHubView } from './components/SrsHubView';
 import { SearchView } from './components/SearchView';
 import { isWordDue } from './lib/fsrs';
+import { stopSpeaking } from './lib/tts';
 import { useVocaStore } from './store/useVocaStore';
 import type {
   ActiveDeckSession,
@@ -18,6 +19,20 @@ import type {
 
 type TabId = 'decks' | 'srs' | 'blink' | 'search';
 
+interface NavHistoryState {
+  lexikonNav: true;
+  idx: number;
+  tab: TabId;
+  session: ActiveDeckSession | null;
+}
+
+function buildNavHash(tab: TabId, session: ActiveDeckSession | null): string {
+  if (session) {
+    return `#study/${encodeURIComponent(session.id)}/${session.mode}`;
+  }
+  return `#${tab}`;
+}
+
 export default function App() {
   const [indexData, setIndexData] = useState<VocaIndexData | null>(null);
   const [wordsData, setWordsData] = useState<VocaWordsData | null>(null);
@@ -26,6 +41,109 @@ export default function App() {
   const [tab, setTab] = useState<TabId>('decks');
   const [session, setSession] = useState<ActiveDeckSession | null>(null);
   const [blinkScope, setBlinkScope] = useState<'highfreq' | 'due' | 'starred' | 'vol'>('highfreq');
+
+  // 브라우저·안드로이드 뒤로가기 히스토리 스택 동기화
+  const historyIdxRef = useRef(0);
+  const sessionOriginIdxRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const existing = window.history.state as Partial<NavHistoryState> | null;
+    if (existing?.lexikonNav && typeof existing.idx === 'number') {
+      historyIdxRef.current = existing.idx;
+      if (existing.tab) setTab(existing.tab);
+      if (existing.session !== undefined) {
+        setSession(existing.session ?? null);
+        sessionOriginIdxRef.current = existing.session ? Math.max(0, existing.idx - 1) : null;
+      }
+    } else {
+      const rootState: NavHistoryState = {
+        lexikonNav: true,
+        idx: 0,
+        tab: 'decks',
+        session: null,
+      };
+      window.history.replaceState(rootState, '', buildNavHash('decks', null));
+      historyIdxRef.current = 0;
+      sessionOriginIdxRef.current = null;
+    }
+
+    const handlePopState = (e: PopStateEvent) => {
+      stopSpeaking();
+      const st = e.state as Partial<NavHistoryState> | null;
+      if (st?.lexikonNav) {
+        const nextIdx = typeof st.idx === 'number' ? st.idx : 0;
+        historyIdxRef.current = nextIdx;
+        setTab(st.tab ?? 'decks');
+        const nextSession = st.session ?? null;
+        setSession(nextSession);
+        if (!nextSession) {
+          sessionOriginIdxRef.current = null;
+        } else if (sessionOriginIdxRef.current === null) {
+          sessionOriginIdxRef.current = Math.max(0, nextIdx - 1);
+        }
+      } else {
+        historyIdxRef.current = 0;
+        sessionOriginIdxRef.current = null;
+        setTab('decks');
+        setSession(null);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const navigateTab = useCallback(
+    (nextTab: TabId) => {
+      if (nextTab === tab && !session) return;
+      stopSpeaking();
+      const nextIdx = historyIdxRef.current + 1;
+      historyIdxRef.current = nextIdx;
+      sessionOriginIdxRef.current = null;
+      const nextState: NavHistoryState = {
+        lexikonNav: true,
+        idx: nextIdx,
+        tab: nextTab,
+        session: null,
+      };
+      window.history.pushState(nextState, '', buildNavHash(nextTab, null));
+      setTab(nextTab);
+      setSession(null);
+    },
+    [tab, session],
+  );
+
+  const launchSession = useCallback(
+    (nextSession: ActiveDeckSession) => {
+      stopSpeaking();
+      if (sessionOriginIdxRef.current === null) {
+        sessionOriginIdxRef.current = historyIdxRef.current;
+      }
+      const nextIdx = historyIdxRef.current + 1;
+      historyIdxRef.current = nextIdx;
+      const nextState: NavHistoryState = {
+        lexikonNav: true,
+        idx: nextIdx,
+        tab,
+        session: nextSession,
+      };
+      window.history.pushState(nextState, '', buildNavHash(tab, nextSession));
+      setSession(nextSession);
+    },
+    [tab],
+  );
+
+  const closeSession = useCallback(() => {
+    stopSpeaking();
+    const originIdx = sessionOriginIdxRef.current;
+    const delta = originIdx !== null ? originIdx - historyIdxRef.current : -1;
+    if (delta < 0 && historyIdxRef.current > 0) {
+      window.history.go(delta);
+    } else {
+      sessionOriginIdxRef.current = null;
+      setSession(null);
+    }
+  }, []);
 
   const {
     state,
@@ -112,14 +230,30 @@ export default function App() {
     };
   }, [indexData, blinkScope, dueIds, starredIds, state.selectedVolumeCode]);
 
-  const switchSessionMode = (newMode: StudyMode, filteredIds?: string[]) => {
-    if (!session) return;
-    setSession({
-      ...session,
-      wordIds: filteredIds && filteredIds.length ? filteredIds : session.wordIds,
-      mode: newMode,
-    });
-  };
+  const switchSessionMode = useCallback(
+    (newMode: StudyMode, filteredIds?: string[]) => {
+      if (!session) return;
+      const nextWordIds = filteredIds && filteredIds.length ? filteredIds : session.wordIds;
+      if (newMode === session.mode && nextWordIds === session.wordIds) return;
+      stopSpeaking();
+      const nextSession: ActiveDeckSession = {
+        ...session,
+        wordIds: nextWordIds,
+        mode: newMode,
+      };
+      const nextIdx = historyIdxRef.current + 1;
+      historyIdxRef.current = nextIdx;
+      const nextState: NavHistoryState = {
+        lexikonNav: true,
+        idx: nextIdx,
+        tab,
+        session: nextSession,
+      };
+      window.history.pushState(nextState, '', buildNavHash(tab, nextSession));
+      setSession(nextSession);
+    },
+    [session, tab],
+  );
 
   if (error) {
     return (
@@ -181,7 +315,7 @@ export default function App() {
             indexData={indexData}
             state={state}
             onSelectVolume={selectVolume}
-            onLaunchSession={(s) => setSession(s)}
+            onLaunchSession={launchSession}
           />
         )}
 
@@ -189,7 +323,7 @@ export default function App() {
           <SrsHubView
             wordsMap={wordsData.words}
             state={state}
-            onLaunchSession={(s) => setSession(s)}
+            onLaunchSession={launchSession}
             onUpdateSettings={updateSettings}
             onResetProgress={resetProgress}
           />
@@ -251,15 +385,15 @@ export default function App() {
         className="fixed right-0 bottom-0 left-0 z-30 mx-auto max-w-[440px] border-t border-[var(--line)] bg-[var(--paper)]/95 px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-sm"
       >
         <div className="grid grid-cols-4">
-          <NavTab active={tab === 'decks'} label="목차" onClick={() => setTab('decks')} />
+          <NavTab active={tab === 'decks'} label="목차" onClick={() => navigateTab('decks')} />
           <NavTab
             active={tab === 'srs'}
             label="복습"
             count={dueIds.length}
-            onClick={() => setTab('srs')}
+            onClick={() => navigateTab('srs')}
           />
-          <NavTab active={tab === 'blink'} label="깜빡이" onClick={() => setTab('blink')} />
-          <NavTab active={tab === 'search'} label="색인" onClick={() => setTab('search')} />
+          <NavTab active={tab === 'blink'} label="깜빡이" onClick={() => navigateTab('blink')} />
+          <NavTab active={tab === 'search'} label="색인" onClick={() => navigateTab('search')} />
         </div>
       </nav>
 
@@ -272,7 +406,7 @@ export default function App() {
           onSwitchMode={switchSessionMode}
           onSetStatus={setQuickStatus}
           onToggleStar={toggleStar}
-          onClose={() => setSession(null)}
+          onClose={closeSession}
         />
       )}
 
@@ -285,7 +419,7 @@ export default function App() {
           onRateWord={rateWord}
           onToggleStar={toggleStar}
           onUpdateSettings={updateSettings}
-          onClose={() => setSession(null)}
+          onClose={closeSession}
         />
       )}
 
@@ -298,7 +432,7 @@ export default function App() {
           onUpdateSettings={updateSettings}
           onSetStatus={setQuickStatus}
           onToggleStar={toggleStar}
-          onClose={() => setSession(null)}
+          onClose={closeSession}
         />
       )}
 
@@ -309,7 +443,7 @@ export default function App() {
           state={state}
           onSwitchMode={switchSessionMode}
           onRateWord={rateWord}
-          onClose={() => setSession(null)}
+          onClose={closeSession}
         />
       )}
     </div>
