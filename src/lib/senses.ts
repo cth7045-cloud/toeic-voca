@@ -32,9 +32,19 @@ export interface MeaningVariant {
   meaning: string;
 }
 
+/** "연기하다, 미루다 (= postpone)" → ["연기하다", "미루다"] */
+function meaningParts(meaning: string): string[] {
+  return meaning
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+    .replace(/\b(?:n|v|adj|adv)\./g, ',')
+    .split(/[,;/·]/)
+    .map((t) => t.replace(/[^가-힣a-zA-Z0-9]/g, ''))
+    .filter(Boolean);
+}
+
 /**
  * 같은 단어가 다른 권·절 단어장에서 다른 뜻으로 실린 경우를 모아 준다.
- * 지금 화면에 보이는 뜻과 같은 것은 빼고 돌려준다.
+ * 지금 화면에 보이는 뜻과 같거나, 순서만 바꾼 뜻은 빼고 새로운 뜻이 들어 있는 것만 돌려준다.
  */
 export function meaningVariants(word: WordEntry): MeaningVariant[] {
   if (!word.senses) return [];
@@ -50,8 +60,15 @@ export function meaningVariants(word: WordEntry): MeaningVariant[] {
     if (g) g.decks.push(deckId);
     else groups.set(meaning, { decks: [deckId], pos, meaning });
   }
-  const current = word.meaning.trim();
-  return [...groups.values()].filter((g) => g.meaning !== current);
+  const seen = new Set(meaningParts(word.meaning));
+  const out: MeaningVariant[] = [];
+  for (const g of [...groups.values()].sort((a, b) => b.decks.length - a.decks.length)) {
+    const fresh = meaningParts(g.meaning).filter((t) => !seen.has(t));
+    if (fresh.length === 0) continue;
+    fresh.forEach((t) => seen.add(t));
+    out.push(g);
+  }
+  return out;
 }
 
 /** "V03-3.2" → "V03 3.2절" */

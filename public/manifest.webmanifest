@@ -1,18 +1,20 @@
 {
+  "id": "/",
+  "lang": "ko",
   "name": "LEXIKON · TOEIC 15권 단어장",
   "short_name": "LEXIKON",
-  "description": "TOEIC 15권 전 범위 절별 영단어 아카이브 암기 PWA (가림막 · 스와이프 · 깜빡이 · 퀴즈 · FSRS)",
+  "description": "TOEIC 교재 15권의 절별 단어장을 카드·목록·퀴즈로 외우고, 잊을 때쯤 다시 보는 단어 앱",
+  "categories": ["education"],
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#F4F1EA",
-  "theme_color": "#F4F1EA",
   "orientation": "portrait",
+  "background_color": "#F3F4F1",
+  "theme_color": "#F3F4F1",
   "icons": [
-    {
-      "src": "/icons/icon-192.svg",
-      "sizes": "192x192",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
-    }
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

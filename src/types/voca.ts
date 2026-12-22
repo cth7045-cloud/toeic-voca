@@ -1,5 +1,7 @@
 export type AccentCode = 'US' | 'UK' | 'AU';
 export type FsrsRating = 'again' | 'hard' | 'good';
+/** 카드·목록에서 무엇을 가리고 볼지 */
+export type MaskMode = 'none' | 'meaning' | 'word';
 export type StudyMode = 'list' | 'swipe' | 'blink' | 'quiz' | 'cloze' | 'match';
 
 /** 같은 단어라도 권·절마다 교재 단어장의 설명이 다를 수 있어 절 ID별로 보관한다. */
@@ -111,6 +113,8 @@ export interface VocaSettings {
   blinkDirection: 'en-ko' | 'ko-en';
   /** 퀴즈·빈칸에서 맞히면 1초 뒤 자동으로 다음 문제 */
   autoAdvance: boolean;
+  /** 카드·목록에서 마지막으로 고른 가리기 방식 */
+  cardMask: MaskMode;
 }
 
 export interface VocaState {

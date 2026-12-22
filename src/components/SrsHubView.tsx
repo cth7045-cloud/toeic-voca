@@ -1,147 +1,186 @@
 import React, { useMemo } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { isLearned, isWordDue } from '../lib/fsrs';
 import type { ActiveDeckSession, VocaState, WordEntry } from '../types/voca';
+import { Button } from './ui';
 
 interface SrsHubViewProps {
   wordsMap: Record<string, WordEntry>;
   state: VocaState;
+  now: number;
+  streak: number;
   onLaunchSession: (session: ActiveDeckSession) => void;
-  onOpenSettings: () => void;
+  onOpenDecks: () => void;
+}
+
+const MIN = 60 * 1000;
+
+/** 다음 복습이 언제인지: "8분 뒤", "오늘 21시", "내일", "3일 뒤" */
+function whenLabel(dueAt: number, now: number): string {
+  const diff = dueAt - now;
+  if (diff < 60 * MIN) return `${Math.max(1, Math.ceil(diff / MIN))}분 뒤`;
+  const startOfDay = (t: number) => new Date(new Date(t).setHours(0, 0, 0, 0)).getTime();
+  const days = Math.round((startOfDay(dueAt) - startOfDay(now)) / (24 * 60 * MIN));
+  if (days <= 0) return `오늘 ${new Date(dueAt).getHours()}시`;
+  if (days === 1) return '내일';
+  return `${days}일 뒤`;
 }
 
 export const SrsHubView: React.FC<SrsHubViewProps> = ({
   wordsMap,
   state,
+  now: nowTick,
+  streak,
   onLaunchSession,
-  onOpenSettings,
+  onOpenDecks,
 }) => {
-
   const buckets = useMemo(() => {
-    const now = Date.now();
+    const now = Math.max(nowTick, Date.now());
     const due: string[] = [];
     const unknown: string[] = [];
     const starred: string[] = [];
-    const mastered: string[] = [];
+    const upcoming: number[] = [];
+    let learned = 0;
 
     for (const p of Object.values(state.progress)) {
       if (!wordsMap[p.wordId]) continue;
       if (isWordDue(p, now)) due.push(p.wordId);
+      else if (p.lastReviewedAt !== null) upcoming.push(p.dueAt);
       if (p.status === 'unknown') unknown.push(p.wordId);
       if (p.starred) starred.push(p.wordId);
-      if (isLearned(p)) mastered.push(p.wordId);
+      if (isLearned(p)) learned += 1;
     }
-    return { due, unknown, starred, mastered };
-  }, [state.progress, wordsMap]);
 
-  const rows = [
-    {
-      id: 'srs-due',
-      code: '01',
-      title: '오늘 복습',
-      sub: '망각 직전 우선 출제',
-      ids: buckets.due,
-      accent: 'var(--accent)',
-    },
+    let next: { label: string; count: number } | null = null;
+    if (upcoming.length) {
+      const label = whenLabel(Math.min(...upcoming), now);
+      next = { label, count: upcoming.filter((t) => whenLabel(t, now) === label).length };
+    }
+    return { due, unknown, starred, learned, next };
+  }, [state.progress, wordsMap, nowTick]);
+
+  const start = (id: string, title: string, subtitle: string, wordIds: string[]) =>
+    onLaunchSession({ id, title, subtitle, wordIds, mode: 'swipe' });
+
+  const dueCount = buckets.due.length;
+  const sets = [
     {
       id: 'srs-unk',
-      code: '02',
-      title: '모르는 단어 집중',
-      sub: '오답·미암기 반복 회독',
+      title: '모르는 단어',
+      sub: '모름을 눌렀거나 퀴즈에서 틀린 단어',
       ids: buckets.unknown,
-      accent: 'var(--accent)',
+      color: 'text-accent',
     },
     {
       id: 'srs-star',
-      code: '03',
-      title: '별표 단어장',
-      sub: '직접 체크한 핵심 어휘',
+      title: '별표한 단어',
+      sub: '직접 별표를 찍어 둔 단어',
       ids: buckets.starred,
-      accent: 'var(--amber)',
+      color: 'text-amber',
     },
   ];
 
   return (
-    <div className="pb-24">
-      {/* 상단 숫자 마스트헤드 */}
-      <div className="border-b border-[var(--line-strong)] px-5 pt-6 pb-5">
-        <span className="text-[11.5px] font-semibold tracking-[0.06em] text-[var(--muted)]">
-          간격 반복 복습
-        </span>
-        <div className="mt-2 flex items-baseline justify-between">
-          <h2 className="font-editorial text-[34px] font-semibold leading-none text-[var(--ink)]">
-            {buckets.mastered.length}
-            <span className="ml-1.5 font-sans text-[14px] font-bold text-[var(--muted)]">
-              단어 외움
+    <div className="px-4">
+      <section className="rounded-[20px] border border-line bg-card px-5 pt-5 pb-5">
+        {dueCount > 0 ? (
+          <>
+            <p className="text-sm font-semibold text-muted">지금 다시 볼 단어</p>
+            <p className="mt-1 text-[3.25rem] leading-none font-extrabold tracking-[-0.03em]">
+              {dueCount.toLocaleString()}
+              <span className="ml-1 text-xl font-bold tracking-normal">개</span>
+            </p>
+            <p className="mt-3 text-[0.9375rem] text-soft">
+              잊어버릴 때쯤 된 단어예요. 지금 한 번 더 보면 오래 남아요.
+            </p>
+            <Button
+              className="mt-5 w-full"
+              onClick={() => start('srs-due', '오늘 복습', '다시 볼 때가 된 단어', buckets.due)}
+            >
+              복습 시작
+            </Button>
+          </>
+        ) : buckets.next ? (
+          <>
+            <p className="text-xl leading-snug font-extrabold">지금은 다시 볼 단어가 없어요</p>
+            <p className="mt-1.5 text-[0.9375rem] text-soft">
+              다음 복습은 <b className="text-ink">{buckets.next.label}</b>, 단어{' '}
+              {buckets.next.count.toLocaleString()}개예요.
+            </p>
+            <Button tone="plain" className="mt-5 w-full" onClick={onOpenDecks}>
+              새 단어 외우러 가기
+            </Button>
+          </>
+        ) : (
+          <>
+            <p className="text-xl leading-snug font-extrabold">아직 외운 단어가 없어요</p>
+            <p className="mt-1.5 text-[0.9375rem] text-soft">
+              카드를 넘기며 모름·애매·외웠음을 누르면, 잊어버릴 때쯤 여기로 다시 모아 드려요.
+            </p>
+            <Button className="mt-5 w-full" onClick={onOpenDecks}>
+              첫 단어장 고르기
+            </Button>
+          </>
+        )}
+      </section>
+
+      <section className="mt-4 divide-y divide-line overflow-hidden rounded-[20px] border border-line bg-card">
+        {sets.map((r) => (
+          <button
+            key={r.id}
+            type="button"
+            disabled={r.ids.length === 0}
+            onClick={() => start(r.id, r.title, r.sub, r.ids)}
+            className="flex min-h-[4.5rem] w-full items-center gap-3 px-5 py-3.5 text-left transition-colors enabled:active:bg-subtle"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-bold">{r.title}</span>
+              <span className="mt-0.5 block text-[0.8125rem] text-muted">{r.sub}</span>
             </span>
-          </h2>
-          <span className="font-mono-num text-[12px] text-[var(--muted)]">
-            {state.streak}일 연속 · 복습 {state.totalReviews}회
-          </span>
-        </div>
-      </div>
+            <span className={`text-lg font-bold ${r.ids.length ? r.color : 'text-muted'}`}>
+              {r.ids.length.toLocaleString()}
+              <span className="ml-0.5 text-sm font-semibold">개</span>
+            </span>
+            {r.ids.length > 0 && <ChevronRight className="h-5 w-5 shrink-0 text-muted" />}
+          </button>
+        ))}
+      </section>
 
-      {/* 3개 복습 큐 — 1px 헤어라인 행 */}
-      <div className="divide-y divide-[var(--line)] border-b border-[var(--line-strong)]">
-        {rows.map((r) => (
-          <div key={r.id} className="flex items-center justify-between gap-3 px-5 py-4">
-            <div className="flex items-baseline gap-3.5">
-              <span className="font-mono-num text-[11.5px] text-[var(--muted)]">{r.code}</span>
-              <div>
-                <p className="text-[15.5px] font-bold text-[var(--ink)]">{r.title}</p>
-                <p className="mt-0.5 text-[11.5px] text-[var(--muted)]">{r.sub}</p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <span
-                className="font-mono-num text-[17px] font-semibold"
-                style={{ color: r.ids.length > 0 ? r.accent : 'var(--muted)' }}
-              >
-                {r.ids.length}
-                <span className="ml-0.5 font-sans text-[11.5px] font-medium">단어</span>
-              </span>
-              <button
-                type="button"
-                disabled={r.ids.length === 0}
-                onClick={() =>
-                  onLaunchSession({
-                    id: r.id,
-                    title: r.title,
-                    subtitle: r.sub,
-                    wordIds: r.ids,
-                    mode: 'swipe',
-                  })
-                }
-                aria-label={`${r.title} 시작`}
-                className="archival-btn flex h-8 w-8 items-center justify-center bg-[var(--card)] text-[var(--ink)] disabled:opacity-30"
-              >
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
+      <dl className="mt-4 grid grid-cols-3 divide-x divide-line rounded-[20px] border border-line bg-card py-4 text-center">
+        {(
+          [
+            ['외운 단어', `${buckets.learned.toLocaleString()}개`],
+            ['이어서 공부', `${streak}일`],
+            ['답한 횟수', `${state.totalReviews.toLocaleString()}번`],
+          ] as const
+        ).map(([label, value]) => (
+          <div key={label} className="flex flex-col-reverse justify-end gap-0.5 px-2">
+            <dt className="text-xs leading-snug font-medium text-muted">{label}</dt>
+            <dd className="text-lg font-extrabold">{value}</dd>
           </div>
         ))}
-      </div>
+      </dl>
 
-      {/* 숫자 설명 */}
-      <div className="space-y-2 px-5 pt-4 text-[12px] leading-relaxed text-[var(--muted)]">
-        <p>
-          <b className="text-[var(--ink-soft)]">외운 단어</b>는 카드에서 &lsquo;외웠음&rsquo;을 눌렀거나
-          퀴즈에서 맞힌 단어 수예요. 나중에 &lsquo;모름&rsquo;이나 &lsquo;애매&rsquo;를 누르면 다시 빠집니다.
-        </p>
-        <p>
-          <b className="text-[var(--ink-soft)]">오늘 복습</b>은 잊어버릴 때쯤 다시 보도록 날짜가 돌아온 단어예요.
-          &lsquo;외웠음&rsquo;은 3일, 7일, 14일 뒤로 점점 멀어지고, &lsquo;애매&rsquo;는 1일 뒤,
-          &lsquo;모름&rsquo;은 10분 뒤에 다시 나옵니다.
-        </p>
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className="pt-1 text-[12.5px] font-semibold text-[var(--ink-soft)] underline underline-offset-4 hover:text-[var(--accent)]"
-        >
-          발음·하루 목표·백업 설정 열기
-        </button>
-      </div>
+      <details className="group mt-4 rounded-[20px] border border-line bg-card">
+        <summary className="flex min-h-[3.25rem] cursor-pointer list-none items-center justify-between px-5 text-[0.9375rem] font-bold [&::-webkit-details-marker]:hidden">
+          복습은 이렇게 돌아가요
+          <ChevronDown className="h-5 w-5 text-muted transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="space-y-2.5 px-5 pb-5 text-sm leading-relaxed text-soft">
+          <p>
+            <b className="text-green">외웠음</b>을 누르면 3일, 7일, 14일 뒤로 점점 멀어져요. 하루에
+            여러 번 눌러도 한 번만 멀어집니다.
+          </p>
+          <p>
+            <b className="text-amber">애매</b>는 처음에는 하루 뒤에, 그다음부터는 간격을 조금만 늘려서 나와요.{' '}
+            <b className="text-accent">모름</b>은 10분 뒤에 다시 나와요.
+          </p>
+          <p>
+            외운 단어 수는 카드에서 외웠음을 눌렀거나 퀴즈에서 맞힌 단어예요. 나중에 모름이나 애매를
+            누르면 다시 빠집니다.
+          </p>
+        </div>
+      </details>
     </div>
   );
 };

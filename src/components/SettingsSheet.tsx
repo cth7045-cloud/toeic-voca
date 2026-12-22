@@ -1,8 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Volume2, X } from 'lucide-react';
 import { ACCENT_META, speakWord } from '../lib/tts';
+import { useBackClose } from '../lib/useBackClose';
 import { isValidBackup } from '../store/useVocaStore';
 import type { AccentCode, VocaSettings, VocaState } from '../types/voca';
+import { Button, IconButton, Segmented, Switch } from './ui';
+
+const ACCENTS = (['US', 'UK', 'AU'] as AccentCode[]).map((a) => [a, ACCENT_META[a].ko] as const);
+const RATES = [
+  [0.85, '느리게'],
+  [1, '보통'],
+  [1.15, '빠르게'],
+] as const;
+const GOALS = [
+  [30, '30개'],
+  [50, '50개'],
+  [100, '100개'],
+] as const;
 
 interface SettingsSheetProps {
   state: VocaState;
@@ -20,52 +34,39 @@ function todayStamp(): string {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`;
 }
 
+const Group: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+  <section className="mt-6">
+    <h3 className="px-1 text-sm font-bold text-muted">{title}</h3>
+    <div className="mt-2 divide-y divide-line rounded-[20px] border border-line bg-card px-4">
+      {children}
+    </div>
+  </section>
+);
+
 const Row: React.FC<{ label: string; hint?: string; children: React.ReactNode }> = ({
   label,
   hint,
   children,
 }) => (
-  <div className="flex items-center justify-between gap-3 py-3.5">
+  <div className="flex min-h-[3.75rem] items-center justify-between gap-4 py-3">
     <div className="min-w-0">
-      <p className="text-[13.5px] font-bold text-[var(--ink)]">{label}</p>
-      {hint && <p className="mt-0.5 text-[11.5px] text-[var(--muted)]">{hint}</p>}
+      <p className="text-base font-semibold">{label}</p>
+      {hint && <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted">{hint}</p>}
     </div>
-    <div className="flex shrink-0 items-center gap-3">{children}</div>
+    {children}
   </div>
 );
 
-const Choice: React.FC<{ active: boolean; onClick: () => void; children: React.ReactNode }> = ({
-  active,
-  onClick,
+const Stack: React.FC<{ label: string; hint?: string; children: React.ReactNode }> = ({
+  label,
+  hint,
   children,
 }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    className={`text-[12.5px] font-semibold ${
-      active ? 'text-[var(--accent)] underline underline-offset-4' : 'text-[var(--muted)]'
-    }`}
-  >
-    {children}
-  </button>
-);
-
-const Toggle: React.FC<{ on: boolean; onClick: () => void; label: string }> = ({
-  on,
-  onClick,
-  label,
-}) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={on}
-    aria-label={label}
-    onClick={onClick}
-    className="text-[12.5px] font-semibold"
-    style={{ color: on ? 'var(--accent)' : 'var(--muted)' }}
-  >
-    {on ? '켜짐' : '꺼짐'}
-  </button>
+  <div className="py-3.5">
+    <p className="text-base font-semibold">{label}</p>
+    {hint && <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted">{hint}</p>}
+    <div className="mt-2.5">{children}</div>
+  </div>
 );
 
 export const SettingsSheet: React.FC<SettingsSheetProps> = ({
@@ -80,6 +81,9 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const [pendingImport, setPendingImport] = useState<Partial<VocaState> | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const s = state.settings;
+
+  // 휴대폰 뒤로가기를 누르면 설정만 닫힌다
+  useBackClose(true, onClose);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -137,145 +141,152 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
         type="button"
         aria-label="설정 닫기"
         onClick={onClose}
-        className="absolute inset-0 bg-black/35"
+        className="animate-fade-in absolute inset-0 bg-black/45"
       />
-      <div className="animate-fade-up relative max-h-[88vh] w-full max-w-[440px] overflow-y-auto border-t-2 border-[var(--line-strong)] bg-[var(--paper)] px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-[var(--ink)]">
-        <div className="flex items-center justify-between border-b border-[var(--line-strong)] pb-3">
-          <h2 className="text-[17px] font-extrabold">설정</h2>
-          <button type="button" onClick={onClose} aria-label="닫기" className="text-[var(--muted)] hover:text-[var(--ink)]">
+      <div className="animate-sheet-up relative max-h-[92dvh] w-full max-w-[480px] overflow-y-auto overscroll-contain rounded-t-3xl bg-paper px-4 pb-[max(2rem,env(safe-area-inset-bottom))] text-ink">
+        <div className="sticky top-0 z-10 -mx-4 flex h-16 items-center justify-between bg-paper pr-2 pl-5">
+          <h2 className="text-xl font-extrabold">설정</h2>
+          <IconButton label="닫기" onClick={onClose}>
             <X className="h-5 w-5" />
-          </button>
+          </IconButton>
         </div>
 
-        <p className="pt-4 text-[11.5px] font-semibold tracking-[0.06em] text-[var(--muted)]">발음</p>
-        <div className="divide-y divide-[var(--line)]">
-          <Row label="발음 억양">
-            {(['US', 'UK', 'AU'] as AccentCode[]).map((ac) => (
-              <Choice key={ac} active={s.accent === ac} onClick={() => onUpdateSettings({ accent: ac })}>
-                {ACCENT_META[ac].ko}
-              </Choice>
-            ))}
-            <button
-              type="button"
-              aria-label="발음 들어 보기"
-              onClick={() =>
-                speakWord('schedule, invoice, itinerary, postpone', { accent: s.accent, rate: s.speechRate })
-              }
-              className="text-[var(--ink)] hover:text-[var(--accent)]"
-            >
-              <Volume2 className="h-4 w-4" />
-            </button>
-          </Row>
-          <Row label="읽는 속도">
-            {[0.85, 1.0, 1.15].map((r) => (
-              <Choice key={r} active={s.speechRate === r} onClick={() => onUpdateSettings({ speechRate: r })}>
-                {r === 0.85 ? '느리게' : r === 1.0 ? '보통' : '빠르게'}
-              </Choice>
-            ))}
-          </Row>
-          <Row label="카드 넘길 때 자동 발음">
-            <Toggle on={s.autoSpeak} label="카드 자동 발음" onClick={() => onUpdateSettings({ autoSpeak: !s.autoSpeak })} />
-          </Row>
-        </div>
+        <div className="-mt-6">
+          <Group title="발음">
+            <Stack label="영어 억양">
+              <div className="flex items-center gap-2">
+                <Segmented
+                  label="영어 억양"
+                  options={ACCENTS}
+                  value={s.accent}
+                  onChange={(accent) => onUpdateSettings({ accent })}
+                  className="flex-1"
+                />
+                <IconButton
+                  label="발음 들어 보기"
+                  onClick={() =>
+                    speakWord('schedule, invoice, itinerary, postpone', { accent: s.accent, rate: s.speechRate })
+                  }
+                  className="bg-subtle text-ink"
+                >
+                  <Volume2 className="h-5 w-5" />
+                </IconButton>
+              </div>
+            </Stack>
+            <Stack label="읽는 속도">
+              <Segmented
+                label="읽는 속도"
+                options={RATES}
+                value={s.speechRate as (typeof RATES)[number][0]}
+                onChange={(speechRate) => onUpdateSettings({ speechRate })}
+              />
+            </Stack>
+            <Row label="카드를 넘기면 바로 읽어 주기">
+              <Switch on={s.autoSpeak} label="카드를 넘기면 바로 읽어 주기" onClick={() => onUpdateSettings({ autoSpeak: !s.autoSpeak })} />
+            </Row>
+          </Group>
 
-        <p className="pt-5 text-[11.5px] font-semibold tracking-[0.06em] text-[var(--muted)]">학습</p>
-        <div className="divide-y divide-[var(--line)]">
-          <Row label="하루 목표" hint="화면 위쪽 숫자는 오늘 공부한 단어 수예요. 같은 단어는 하루에 한 번만 셉니다.">
-            {[30, 50, 100].map((g) => (
-              <Choice key={g} active={s.dailyGoalWords === g} onClick={() => onUpdateSettings({ dailyGoalWords: g })}>
-                {g}단어
-              </Choice>
-            ))}
-          </Row>
-          <Row label="맞히면 자동으로 다음 문제" hint="퀴즈와 빈칸 문제에서 정답을 고르면 1초 뒤에 넘어가요.">
-            <Toggle
-              on={Boolean(s.autoAdvance)}
-              label="맞히면 자동으로 다음 문제"
-              onClick={() => onUpdateSettings({ autoAdvance: !s.autoAdvance })}
-            />
-          </Row>
-        </div>
+          <Group title="학습">
+            <Stack label="하루 목표" hint="같은 단어는 하루에 한 번만 세요.">
+              <Segmented
+                label="하루 목표"
+                options={GOALS}
+                value={s.dailyGoalWords as (typeof GOALS)[number][0]}
+                onChange={(dailyGoalWords) => onUpdateSettings({ dailyGoalWords })}
+              />
+            </Stack>
+            <Row label="맞히면 바로 다음 문제" hint="퀴즈와 빈칸에서 정답을 고르면 1초 뒤에 넘어가요.">
+              <Switch
+                on={Boolean(s.autoAdvance)}
+                label="맞히면 바로 다음 문제"
+                onClick={() => onUpdateSettings({ autoAdvance: !s.autoAdvance })}
+              />
+            </Row>
+          </Group>
 
-        <p className="pt-5 text-[11.5px] font-semibold tracking-[0.06em] text-[var(--muted)]">기록 백업</p>
-        <p className="pt-1.5 text-[11.5px] leading-relaxed text-[var(--muted)]">
-          암기 기록은 이 브라우저에만 저장돼요. 휴대폰을 바꾸거나 브라우저 기록을 지우기 전에 백업해 두세요.
-        </p>
-        <div className="mt-3 flex gap-2.5">
-          <button
-            type="button"
-            onClick={exportBackup}
-            className="archival-btn flex-1 bg-[var(--card)] py-2.5 text-[13px] font-bold text-[var(--ink)]"
-          >
-            백업 내려받기
-          </button>
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            className="archival-btn flex-1 bg-[var(--card)] py-2.5 text-[13px] font-bold text-[var(--ink)]"
-          >
-            백업 불러오기
-          </button>
-          <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={onPickFile} />
-        </div>
+          <Group title="기록 백업">
+            <div className="py-4">
+              <p className="text-[0.9375rem] leading-relaxed text-soft">
+                암기 기록은 이 휴대폰에만 저장돼요. 휴대폰을 바꾸거나 브라우저 기록을 지우기 전에 백업 파일을 받아
+                두세요.
+              </p>
+              <div className="mt-3.5 flex gap-2.5">
+                <Button tone="plain" className="flex-1" onClick={exportBackup}>
+                  백업 받기
+                </Button>
+                <Button tone="plain" className="flex-1" onClick={() => fileRef.current?.click()}>
+                  백업 불러오기
+                </Button>
+                <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={onPickFile} />
+              </div>
 
-        {pendingImport && (
-          <div className="mt-3 border border-[var(--accent)] bg-[var(--accent-soft)] px-3.5 py-3">
-            <p className="text-[12.5px] font-bold text-[var(--ink)]">
-              백업에 단어 {learnedCount.toLocaleString()}개의 기록이 있어요. 지금 기록을 이 백업으로 바꿀까요?
-            </p>
-            <p className="mt-0.5 text-[11.5px] text-[var(--muted)]">지금 이 기기에 있는 기록은 없어집니다.</p>
-            <div className="mt-2.5 flex gap-3 text-[12.5px] font-bold">
-              <button type="button" onClick={() => setPendingImport(null)} className="text-[var(--muted)]">
-                취소
-              </button>
+              {pendingImport && (
+                <Confirm
+                  title={`백업에 단어 ${learnedCount.toLocaleString()}개의 기록이 있어요. 지금 기록을 이 백업으로 바꿀까요?`}
+                  note="지금 이 휴대폰에 있는 기록은 없어져요."
+                  yes="바꾸기"
+                  onNo={() => setPendingImport(null)}
+                  onYes={() => {
+                    onImportState(pendingImport);
+                    setPendingImport(null);
+                    setMessage('백업을 불러왔어요.');
+                  }}
+                />
+              )}
+              {message && (
+                <p role="status" className="mt-3 text-sm font-semibold text-green">
+                  {message}
+                </p>
+              )}
+            </div>
+          </Group>
+
+          <div className="mt-6">
+            {confirmReset ? (
+              <Confirm
+                title="암기 기록을 모두 지울까요?"
+                note="외운 단어, 별표, 복습 날짜가 모두 없어지고 되돌릴 수 없어요. 설정은 그대로예요."
+                yes="모두 지우기"
+                onNo={() => setConfirmReset(false)}
+                onYes={() => {
+                  onResetProgress();
+                  setConfirmReset(false);
+                  setMessage('기록을 모두 지웠어요.');
+                }}
+              />
+            ) : (
               <button
                 type="button"
-                onClick={() => {
-                  onImportState(pendingImport);
-                  setPendingImport(null);
-                  setMessage('백업을 불러왔어요.');
-                }}
-                className="text-[var(--accent)] underline underline-offset-4"
+                onClick={() => setConfirmReset(true)}
+                className="min-h-12 px-2 text-[0.9375rem] font-semibold text-accent"
               >
-                불러오기
+                암기 기록 모두 지우기
               </button>
-            </div>
+            )}
           </div>
-        )}
-        {message && <p className="mt-2.5 text-[12px] font-semibold text-[var(--olive)]">{message}</p>}
-
-        <div className="mt-6 border-t border-[var(--line)] pt-4">
-          {!confirmReset ? (
-            <button
-              type="button"
-              onClick={() => setConfirmReset(true)}
-              className="text-[12.5px] font-medium text-[var(--muted)] underline underline-offset-4 hover:text-[var(--accent)]"
-            >
-              암기 기록 초기화
-            </button>
-          ) : (
-            <div className="flex items-center justify-between">
-              <span className="text-[12.5px] font-bold text-[var(--accent)]">모든 기록을 지울까요?</span>
-              <div className="flex gap-3 text-[12.5px] font-bold">
-                <button type="button" onClick={() => setConfirmReset(false)} className="text-[var(--muted)]">
-                  취소
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onResetProgress();
-                    setConfirmReset(false);
-                    setMessage('기록을 모두 지웠어요.');
-                  }}
-                  className="text-[var(--accent)] underline underline-offset-4"
-                >
-                  초기화
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       </div>
     </div>
   );
 };
+
+const Confirm: React.FC<{
+  title: string;
+  note: string;
+  yes: string;
+  onYes: () => void;
+  onNo: () => void;
+}> = ({ title, note, yes, onYes, onNo }) => (
+  <div role="alertdialog" aria-label={title} className="mt-3 rounded-2xl bg-accent-soft p-4">
+    <p className="text-base leading-snug font-bold">{title}</p>
+    <p className="mt-1 text-sm leading-snug text-soft">{note}</p>
+    <div className="mt-3.5 flex gap-2.5">
+      <Button tone="plain" className="flex-1" onClick={onNo}>
+        취소
+      </Button>
+      <Button tone="danger" className="flex-1" onClick={onYes}>
+        {yes}
+      </Button>
+    </div>
+  </div>
+);

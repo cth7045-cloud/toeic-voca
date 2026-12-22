@@ -2,108 +2,202 @@
 
 @custom-variant dark (&:is(.dark, .dark *));
 
+/* 글꼴: 앱 안에 넣어 둔 것만 쓴다 (scripts/subset_fonts.py 로 만듦) */
+@font-face {
+  font-family: "Lexikon Sans";
+  src: url("/fonts/lexikon-sans.woff2") format("woff2");
+  font-weight: 400 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Lexikon Serif";
+  src: url("/fonts/lexikon-serif.woff2") format("woff2");
+  font-weight: 500 700;
+  font-display: swap;
+}
+
 /* =========================================================
-   ARCHIVAL SWISS INDEX — 60-30-10 Restrained Color Tokens
-   Light: Unbleached Cotton Paper + Archival Ink + Signal Vermilion
-   Dark:  Matte Obsidian + Bone Ink + Luminous Vermilion
+   빨간 암기 시트
+   - 흰 종이, 먹색 글씨, 빨간 셀로판 시트.
+   - 빨강 = 아직 가려진 것·모르는 것, 초록 = 외운 것.
+   - 누르는 큰 버튼은 먹색. 빨강을 버튼 장식으로 쓰지 않는다.
    ========================================================= */
 :root {
-  --paper: #F4F1EA;
-  --card: #FAF8F3;
-  --subtle: #EAE5DA;
-  --ink: #161614;
-  --ink-soft: #47443E;
-  --muted: #7C776C;
-  --line: #D8D2C5;
-  --line-strong: #161614;
-  --accent: #C83E2B;
-  --accent-soft: #F6E3DF;
-  --olive: #236846;
-  --olive-soft: #DFEFE5;
-  --amber: #A16207;
-  --amber-soft: #F5EED8;
-  --shadow-ink: #161614;
-
-  --font-ko: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --font-editorial: "Newsreader", Georgia, "Times New Roman", serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --paper: #F3F4F1;
+  --card: #FFFFFF;
+  --subtle: #E7E9E4;
+  --raised: #FFFFFF;
+  --ink: #19201D;
+  --soft: #3E4743;
+  --muted: #5F6964;
+  --line: #D9DCD6;
+  --accent: #C4351E;
+  --accent-soft: #FCE8E3;
+  --sheet: #C4351E;
+  --on-sheet: #FFFFFF;
+  --primary: #19201D;
+  --on-primary: #F3F4F1;
+  --green: #14694A;
+  --green-soft: #DFF0E7;
+  --amber: #8A5800;
+  --amber-soft: #F8EED5;
+  --card-shadow: 0 1px 2px rgb(25 32 29 / 0.05), 0 14px 30px -22px rgb(25 32 29 / 0.45);
 }
 
 html.dark {
-  --paper: #111110;
-  --card: #181816;
-  --subtle: #23221F;
-  --ink: #EFECE5;
-  --ink-soft: #C4C0B5;
-  --muted: #8A857B;
-  --line: #2C2B27;
-  --line-strong: #57544C;
-  --accent: #E85A45;
-  --accent-soft: #2E1814;
-  --olive: #4ADE80;
-  --olive-soft: #13281C;
-  --amber: #FBBF24;
-  --amber-soft: #2A2210;
-  --shadow-ink: #000000;
+  --paper: #0F1311;
+  --card: #1A1F1C;
+  --subtle: #262D29;
+  --raised: #3A443F;
+  --ink: #EEF1EC;
+  --soft: #C6CDC7;
+  --muted: #97A19B;
+  --line: #2D3531;
+  --accent: #FF8269;
+  --accent-soft: #3B1D16;
+  --sheet: #B93A26;
+  --on-sheet: #FFFFFF;
+  --primary: #EEF1EC;
+  --on-primary: #0F1311;
+  --green: #74D3A0;
+  --green-soft: #173225;
+  --amber: #E8BD5C;
+  --amber-soft: #332810;
+  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-card: var(--card);
+  --color-subtle: var(--subtle);
+  --color-raised: var(--raised);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-sheet: var(--sheet);
+  --color-on-sheet: var(--on-sheet);
+  --color-primary: var(--primary);
+  --color-on-primary: var(--on-primary);
+  --color-green: var(--green);
+  --color-green-soft: var(--green-soft);
+  --color-amber: var(--amber);
+  --color-amber-soft: var(--amber-soft);
+  --font-sans: "Lexikon Sans", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+  --font-serif: "Lexikon Serif", Georgia, "Times New Roman", serif;
+  --shadow-card: var(--card-shadow);
 }
 
 @layer base {
   html {
-    font-family: var(--font-ko);
+    font-family: var(--font-sans);
     background-color: var(--paper);
     color: var(--ink);
+    color-scheme: light;
     -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    font-variant-numeric: tabular-nums;
+  }
+
+  html.dark {
+    color-scheme: dark;
   }
 
   body {
     background-color: var(--paper);
     color: var(--ink);
     overscroll-behavior-y: contain;
+    /* 한글이 단어 중간에서 끊기지 않게 */
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+
+  button {
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  button:disabled {
+    cursor: default;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
   }
 }
 
-.font-editorial {
-  font-family: var(--font-editorial);
+/* 영어 표제어 */
+.headword {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.1;
+  text-wrap: balance;
 }
 
-.font-mono-num {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
-/* 물리 인덱스 카드 (블러 없는 선명한 종이 그림자) */
-.index-card {
+/* 긴 목록은 화면에 보이는 줄만 그린다 */
+.lazy-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 84px;
+}
+
+/* 아래로 더 있으면 끝이 흐려져 보이게 */
+.scroll-fade {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent);
+}
+
+/* ---------- 빨간 암기 시트 ---------- */
+.red-sheet {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background-color: var(--sheet);
+  color: var(--on-sheet);
+  transform-origin: 100% 0;
+  transition: transform 300ms cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+
+.red-sheet::before {
+  /* 시트에 뚫린 구멍 */
+  content: "";
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
   background-color: var(--card);
-  border: 1.5px solid var(--line-strong);
-  box-shadow: 4px 4px 0 var(--shadow-ink);
 }
 
-/* 브루탈리스트 택타일 버튼 */
-.archival-btn {
-  border: 1.5px solid var(--line-strong);
-  box-shadow: 2px 2px 0 var(--shadow-ink);
-  transition: transform 80ms ease, box-shadow 80ms ease, background-color 120ms ease;
+.red-sheet.is-off {
+  transform: translate3d(112%, 0, 0) rotate(5deg);
+  pointer-events: none;
 }
 
-.archival-btn:active:not(:disabled) {
-  transform: translate(2px, 2px);
-  box-shadow: 0 0 0 var(--shadow-ink);
-}
-
-/* 종이 가림막 (Hide-Mask) */
-.voca-mask {
+/* 목록에서 한 줄씩 덮는 시트 */
+.sheet-strip {
+  border-radius: 6px;
+  background-color: color-mix(in srgb, var(--sheet) 26%, var(--card));
+  color: transparent;
   user-select: none;
-  cursor: pointer;
 }
 
-.voca-mask-hidden {
-  color: transparent !important;
-  background-color: var(--subtle);
-  border-bottom: 1.5px dashed var(--muted);
-  border-radius: 2px;
-}
-
-/* 스와이프 카드 */
+/* ---------- 카드 넘기기 ---------- */
 .swipe-card {
   touch-action: pan-y;
   will-change: transform;
@@ -129,23 +223,6 @@ html.dark {
   animation: cardInLeft 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .animate-card-in-right,
-  .animate-card-in-left {
-    animation-duration: 0.01s;
-  }
-}
-
-@keyframes eqPulse {
-  0%, 100% { transform: scaleY(0.28); }
-  50% { transform: scaleY(1); }
-}
-
-.eq-bar {
-  animation: eqPulse 0.72s ease-in-out infinite;
-  transform-origin: bottom;
-}
-
 @keyframes shakeX {
   0%, 100% { transform: translateX(0); }
   20% { transform: translateX(-5px); }
@@ -158,19 +235,34 @@ html.dark {
   animation: shakeX 0.3s ease-in-out;
 }
 
-@keyframes fadeUp {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
-.animate-fade-up {
-  animation: fadeUp 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.animate-fade-in {
+  animation: fadeIn 0.18s ease-out;
 }
 
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
+@keyframes sheetUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
 }
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
+
+.animate-sheet-up {
+  animation: sheetUp 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-card-in-right,
+  .animate-card-in-left,
+  .animate-shake,
+  .animate-fade-in,
+  .animate-sheet-up {
+    animation-duration: 0.01s;
+  }
+
+  .red-sheet {
+    transition-duration: 0.01s;
+  }
 }

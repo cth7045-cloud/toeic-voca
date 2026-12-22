@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Moon, Settings, Sun } from 'lucide-react';
+import { BookOpen, History, Moon, Search, Settings, Sun } from 'lucide-react';
 import { DecksView } from './components/DecksView';
 import { HideMaskList } from './components/HideMaskList';
 import { SwipeCards } from './components/SwipeCards';
@@ -7,10 +7,12 @@ import { QuizModes } from './components/QuizModes';
 import { SrsHubView } from './components/SrsHubView';
 import { SearchView } from './components/SearchView';
 import { SettingsSheet } from './components/SettingsSheet';
+import { Button, IconButton } from './components/ui';
 import { isWordDue } from './lib/fsrs';
 import { wordsMapForSession } from './lib/senses';
+import { sessionFromId } from './lib/sessions';
 import { stopSpeaking } from './lib/tts';
-import { useVocaStore } from './store/useVocaStore';
+import { dailyStats, useVocaStore } from './store/useVocaStore';
 import type {
   ActiveDeckSession,
   StudyMode,
@@ -41,48 +43,13 @@ function parseInitialHash(hash: string): { tab: TabId; studyId?: string; mode?: 
   return { tab: 'decks' };
 }
 
-/** 절 ID나 "V12-ALL"로 학습 세션을 다시 만든다 (주소로 바로 들어온 경우) */
-function sessionFromId(index: VocaIndexData, id: string, mode: StudyMode): ActiveDeckSession | null {
-  for (const sec of index.sections) {
-    for (const vol of sec.volumes) {
-      if (id === `${vol.code}-ALL` && vol.decks.length) {
-        return {
-          id,
-          title: `${vol.code} 전 범위`,
-          subtitle: vol.title,
-          wordIds: Array.from(new Set(vol.decks.flatMap((d) => d.wordIds))),
-          mode,
-        };
-      }
-      const deck = vol.decks.find((d) => d.id === id);
-      if (deck) {
-        return {
-          id: deck.id,
-          title: deck.title,
-          subtitle: `${deck.volumeCode} · ${deck.chapterTitle}`,
-          wordIds: deck.wordIds,
-          mode,
-        };
-      }
-    }
-  }
-  if (id === 'high-freq') {
-    return {
-      id,
-      title: '전 권 핵심 빈출 단어',
-      subtitle: `2권 이상 중복 출현 ${index.highFreqWordIds.length.toLocaleString()}단어`,
-      wordIds: index.highFreqWordIds.slice(0, 80),
-      mode,
-    };
-  }
-  return null;
-}
-
 interface NavHistoryState {
   lexikonNav: true;
   idx: number;
   tab: TabId;
   session: ActiveDeckSession | null;
+  /** 설정 창·학습 방법 메뉴가 떠 있는 칸 (useBackClose) */
+  overlay?: boolean;
 }
 
 function buildNavHash(tab: TabId, session: ActiveDeckSession | null): string {
@@ -92,7 +59,25 @@ function buildNavHash(tab: TabId, session: ActiveDeckSession | null): string {
   return `#${tab}`;
 }
 
+/** 1분마다, 그리고 앱으로 돌아올 때 지금 시각을 새로 읽는다 (복습할 단어 수·오늘 학습 수 갱신용) */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === 'visible') setNow(Date.now());
+    };
+    const t = window.setInterval(tick, 60_000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, []);
+  return now;
+}
+
 export default function App() {
+  const now = useNow();
   const [indexData, setIndexData] = useState<VocaIndexData | null>(null);
   const [wordsData, setWordsData] = useState<VocaWordsData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -100,6 +85,7 @@ export default function App() {
   const [tab, setTab] = useState<TabId>('decks');
   const [session, setSession] = useState<ActiveDeckSession | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
   const pendingStudyRef = useRef<{ id: string; mode: StudyMode } | null>(null);
 
   // 브라우저·안드로이드 뒤로가기 히스토리 스택 동기화
@@ -109,6 +95,10 @@ export default function App() {
   useEffect(() => {
     const existing = window.history.state as Partial<NavHistoryState> | null;
     if (existing?.lexikonNav && typeof existing.idx === 'number') {
+      if (existing.overlay) {
+        // 메뉴를 연 채로 새로고침한 경우: 메뉴 표시만 지운다
+        window.history.replaceState({ ...existing, overlay: undefined }, '');
+      }
       historyIdxRef.current = existing.idx;
       if (existing.tab) setTab(asTab(existing.tab));
       if (existing.session !== undefined) {
@@ -133,8 +123,10 @@ export default function App() {
     }
 
     const handlePopState = (e: PopStateEvent) => {
-      stopSpeaking();
       const st = e.state as Partial<NavHistoryState> | null;
+      // 화면은 그대로이고 위에 떠 있던 창만 닫힌 경우
+      if (st?.lexikonNav && st.idx === historyIdxRef.current) return;
+      stopSpeaking();
       if (st?.lexikonNav) {
         const nextIdx = typeof st.idx === 'number' ? st.idx : 0;
         historyIdxRef.current = nextIdx;
@@ -220,6 +212,8 @@ export default function App() {
     toggleStar,
     resetProgress,
   } = useVocaStore();
+  const progressRef = useRef(state.progress);
+  progressRef.current = state.progress;
 
   // 풀스크린 학습 세션 열릴 때 배경 스크롤 잠금 (이중 스크롤바 방지)
   useEffect(() => {
@@ -260,17 +254,18 @@ export default function App() {
     const pending = pendingStudyRef.current;
     if (!pending || !indexData) return;
     pendingStudyRef.current = null;
-    const restored = sessionFromId(indexData, pending.id, pending.mode);
+    const restored = sessionFromId(indexData, progressRef.current, pending.id, pending.mode);
     if (restored) launchSession(restored);
   }, [indexData, launchSession]);
 
-  const dueIds = useMemo(() => {
-    const now = Date.now();
+  const dueCount = useMemo(() => {
+    const at = Math.max(now, Date.now());
     const map = wordsData?.words;
-    return Object.values(state.progress)
-      .filter((p) => isWordDue(p, now) && (!map || Boolean(map[p.wordId])))
-      .map((p) => p.wordId);
-  }, [state.progress, wordsData]);
+    return Object.values(state.progress).filter(
+      (p) => isWordDue(p, at) && (!map || Boolean(map[p.wordId])),
+    ).length;
+  }, [state.progress, wordsData, now]);
+  const daily = dailyStats(state, now);
 
   const switchSessionMode = useCallback(
     (newMode: StudyMode, filteredIds?: string[]) => {
@@ -291,7 +286,13 @@ export default function App() {
         tab,
         session: nextSession,
       };
-      window.history.pushState(nextState, '', buildNavHash(tab, nextSession));
+      // 학습 방법 메뉴에서 고른 경우, 메뉴가 쌓아 둔 칸을 새 화면으로 바꿔 끼운다
+      const url = buildNavHash(tab, nextSession);
+      if ((window.history.state as Partial<NavHistoryState> | null)?.overlay) {
+        window.history.replaceState(nextState, '', url);
+      } else {
+        window.history.pushState(nextState, '', url);
+      }
       setSession(nextSession);
     },
     [session, tab],
@@ -306,111 +307,97 @@ export default function App() {
 
   if (error) {
     return (
-      <div className="mx-auto flex min-h-screen max-w-[440px] flex-col items-center justify-center px-6 text-center">
-        <p className="text-[15px] font-bold text-[var(--accent)]">단어장 데이터 로드 실패</p>
-        <p className="mt-1 text-[13px] text-[var(--muted)]">{error}</p>
+      <div className="mx-auto flex min-h-dvh max-w-[480px] flex-col items-center justify-center px-8 text-center">
+        <p className="text-lg font-bold">단어장을 불러오지 못했어요</p>
+        <p className="mt-1.5 text-sm text-muted">
+          인터넷 연결을 확인하고 다시 시도해 주세요. 암기 기록은 그대로 있어요.
+        </p>
+        <Button className="mt-6" onClick={() => window.location.reload()}>
+          다시 불러오기
+        </Button>
       </div>
     );
   }
 
   if (!indexData || !wordsData) {
     return (
-      <div className="mx-auto flex min-h-screen max-w-[440px] flex-col items-center justify-center gap-3">
-        <span className="font-mono-num text-[12px] tracking-[0.2em] text-[var(--muted)]">
-          단어장을 불러오는 중…
-        </span>
+      <div
+        role="status"
+        className="mx-auto flex min-h-dvh max-w-[480px] flex-col items-center justify-center gap-4"
+      >
+        <img src="/icons/icon-192.png" alt="" width={72} height={72} />
+        <span className="text-sm font-semibold text-muted">단어장을 펼치는 중이에요</span>
       </div>
     );
   }
 
+  const isDark = state.settings.darkMode;
+
   return (
-    <div className="mx-auto min-h-screen max-w-[440px] border-x border-[var(--line)] bg-[var(--paper)] text-[var(--ink)]">
-      {/* 극단적으로 심플한 에디토리얼 1줄 헤더 */}
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-[var(--line)] bg-[var(--paper)]/95 px-5 py-3.5 backdrop-blur-sm">
-        <div className="flex items-baseline gap-2">
-          <h1 className="font-mono-num text-[13.5px] font-semibold tracking-[0.18em] text-[var(--ink)]">
-            LEXIKON
+    <div className="mx-auto min-h-dvh max-w-[480px] bg-paper text-ink">
+      {/* 학습 화면이나 설정이 떠 있을 때는 뒤쪽 화면이 눌리거나 읽히지 않게 한다 */}
+      <div inert={Boolean(session) || settingsOpen}>
+        <header className="sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center justify-between bg-paper/95 pt-[env(safe-area-inset-top)] pr-2 pl-5 backdrop-blur-sm">
+          <h1 className={tab === 'decks' ? 'headword text-[1.5rem]' : 'text-xl font-extrabold'}>
+            {tab === 'decks' ? 'Lexikon' : tab === 'srs' ? '복습' : '검색'}
           </h1>
-          <span className="font-mono-num text-[10.5px] text-[var(--muted)]">
-            토익 {indexData.stats.loadedVolumes}권
-          </span>
-        </div>
-
-        <div className="flex items-center gap-4">
-          <div className="font-mono-num flex items-center gap-1.5 text-[12px] text-[var(--ink-soft)]">
-            <span
-              className="inline-block h-1.5 w-1.5 rounded-full"
-              style={{ backgroundColor: state.todayCount > 0 ? 'var(--accent)' : 'var(--line-strong)' }}
-            />
-            <span>
-              {state.todayCount}/{state.settings.dailyGoalWords}단어
-            </span>
+          <div className="flex items-center">
+            <IconButton
+              label={isDark ? '밝은 화면으로' : '어두운 화면으로'}
+              onClick={() => updateSettings({ darkMode: !isDark })}
+            >
+              {isDark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+            </IconButton>
+            <IconButton label="설정" onClick={() => setSettingsOpen(true)}>
+              <Settings className="h-5 w-5" />
+            </IconButton>
           </div>
+        </header>
 
-          <button
-            type="button"
-            aria-label="설정"
-            onClick={() => setSettingsOpen(true)}
-            className="text-[var(--ink-soft)] transition-colors hover:text-[var(--ink)]"
-          >
-            <Settings className="h-4 w-4" />
-          </button>
+        <main className="pb-[calc(5.5rem+env(safe-area-inset-bottom))]">
+          {tab === 'decks' && (
+            <DecksView
+              indexData={indexData}
+              state={state}
+              daily={daily}
+              dueCount={dueCount}
+              onSelectVolume={selectVolume}
+              onLaunchSession={launchSession}
+              onOpenReview={() => navigateTab('srs')}
+            />
+          )}
 
-          <button
-            type="button"
-            aria-label={state.settings.darkMode ? '라이트 모드' : '다크 모드'}
-            onClick={() => updateSettings({ darkMode: !state.settings.darkMode })}
-            className="text-[var(--ink-soft)] transition-colors hover:text-[var(--ink)]"
-          >
-            {state.settings.darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
-        </div>
-      </header>
+          {tab === 'srs' && (
+            <SrsHubView
+              wordsMap={wordsData.words}
+              state={state}
+              now={now}
+              streak={daily.streak}
+              onLaunchSession={launchSession}
+              onOpenDecks={() => navigateTab('decks')}
+            />
+          )}
 
-      <main>
-        {tab === 'decks' && (
-          <DecksView
-            indexData={indexData}
-            state={state}
-            onSelectVolume={selectVolume}
-            onLaunchSession={launchSession}
-          />
-        )}
+          {tab === 'search' && (
+            <SearchView wordsMap={wordsData.words} state={state} onToggleStar={toggleStar} />
+          )}
+        </main>
 
-        {tab === 'srs' && (
-          <SrsHubView
-            wordsMap={wordsData.words}
-            state={state}
-            onLaunchSession={launchSession}
-            onOpenSettings={() => setSettingsOpen(true)}
-          />
-        )}
-
-        {tab === 'search' && (
-          <SearchView
-            wordsMap={wordsData.words}
-            state={state}
-            onToggleStar={toggleStar}
-          />
-        )}
-      </main>
-
-      {/* 하단 초심플 타이포그래피 4탭 바 */}
-      <nav
-        aria-label="단어장 메뉴"
-        className="fixed right-0 bottom-0 left-0 z-30 mx-auto max-w-[440px] border-t border-[var(--line)] bg-[var(--paper)]/95 px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-sm"
-      >
-        <div className="grid grid-cols-3">
-          <NavTab active={tab === 'decks'} label="목차" onClick={() => navigateTab('decks')} />
+        <nav
+          aria-label="단어장 메뉴"
+          className="fixed right-0 bottom-0 left-0 z-30 mx-auto grid max-w-[480px] grid-cols-3 border-t border-line bg-card pb-[env(safe-area-inset-bottom)]"
+        >
+          <NavTab active={tab === 'decks'} label="목차" icon={BookOpen} onClick={() => navigateTab('decks')} />
           <NavTab
             active={tab === 'srs'}
             label="복습"
-            count={dueIds.length}
+            icon={History}
+            count={dueCount}
             onClick={() => navigateTab('srs')}
           />
-          <NavTab active={tab === 'search'} label="색인" onClick={() => navigateTab('search')} />
-        </div>
-      </nav>
+          <NavTab active={tab === 'search'} label="검색" icon={Search} onClick={() => navigateTab('search')} />
+        </nav>
+      </div>
 
       {settingsOpen && (
         <SettingsSheet
@@ -418,19 +405,21 @@ export default function App() {
           onUpdateSettings={updateSettings}
           onImportState={importState}
           onResetProgress={resetProgress}
-          onClose={() => setSettingsOpen(false)}
+          onClose={closeSettings}
         />
       )}
 
-      {/* 풀스크린 학습 세션 */}
+      {/* 화면을 덮는 학습 화면 */}
       {session?.mode === 'list' && (
         <HideMaskList
+          key={session.id}
           session={session}
           wordsMap={sessionWordsMap ?? wordsData.words}
           state={state}
           onSwitchMode={switchSessionMode}
           onSetStatus={setQuickStatus}
           onToggleStar={toggleStar}
+          onUpdateSettings={updateSettings}
           onClose={closeSession}
         />
       )}
@@ -452,6 +441,7 @@ export default function App() {
 
       {(session?.mode === 'quiz' || session?.mode === 'cloze' || session?.mode === 'match') && (
         <QuizModes
+          key={`${session.id}-${session.mode}`}
           session={session}
           wordsMap={sessionWordsMap ?? wordsData.words}
           state={state}
@@ -467,32 +457,29 @@ export default function App() {
 const NavTab: React.FC<{
   active: boolean;
   label: string;
+  icon: React.ElementType;
   count?: number;
   onClick: () => void;
-}> = ({ active, label, count, onClick }) => (
+}> = ({ active, label, icon: Icon, count = 0, onClick }) => (
   <button
     type="button"
     onClick={onClick}
-    className="flex flex-col items-center justify-center gap-1 py-0.5"
+    aria-current={active ? 'page' : undefined}
+    aria-label={count > 0 ? `${label}, 지금 복습할 단어 ${count}개` : label}
+    className={`relative flex h-16 flex-col items-center justify-center gap-1 transition-colors active:bg-subtle ${
+      active ? 'text-ink' : 'text-muted'
+    }`}
   >
-    <span
-      className={`inline-flex items-center gap-1 text-[13px] font-bold transition-colors ${
-        active ? 'text-[var(--ink)]' : 'text-[var(--muted)]'
-      }`}
-    >
-      {label}
-      {count !== undefined && count > 0 && (
-        <span className="font-mono-num text-[11px] font-semibold text-[var(--accent)]">
+    {/* 책갈피처럼 위에서 내려온 빨간 시트 조각 */}
+    {active && <span className="absolute top-0 left-1/2 h-1 w-9 -translate-x-1/2 rounded-b-[4px] bg-sheet" />}
+    <span className="relative">
+      <Icon className="h-[1.375rem] w-[1.375rem]" strokeWidth={active ? 2.3 : 1.9} />
+      {count > 0 && (
+        <span className="absolute -top-1 left-3.5 min-w-[1.125rem] rounded-full bg-sheet px-1 text-center text-[0.6875rem] leading-[1.125rem] font-bold text-on-sheet">
           {count > 99 ? '99+' : count}
         </span>
       )}
     </span>
-    <span
-      className="h-1 w-1 rounded-full transition-opacity"
-      style={{
-        backgroundColor: 'var(--accent)',
-        opacity: active ? 1 : 0,
-      }}
-    />
+    <span className="text-xs font-bold">{label}</span>
   </button>
 );

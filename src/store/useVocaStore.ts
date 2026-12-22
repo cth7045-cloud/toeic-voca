@@ -4,14 +4,22 @@ import type { FsrsRating, VocaSettings, VocaState, WordProgress } from '../types
 
 const STORAGE_KEY = 'toeic_voca_studio_v1';
 
-function todayStr(): string {
-  const d = new Date();
+function dayStr(ts: number): string {
+  const d = new Date(ts);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function yesterdayStr(): string {
-  const d = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const todayStr = (): string => dayStr(Date.now());
+const yesterdayStr = (): string => dayStr(Date.now() - 24 * 60 * 60 * 1000);
+
+/** 화면에 보여 줄 오늘 학습 수와 연속 일수. 날짜가 바뀌었거나 하루를 건너뛰면 0으로 본다. */
+export function dailyStats(state: VocaState, now: number): { today: number; streak: number } {
+  const t = dayStr(now);
+  const y = dayStr(now - 24 * 60 * 60 * 1000);
+  return {
+    today: state.todayDate === t ? state.todayCount : 0,
+    streak: state.lastStudyDate === t || state.lastStudyDate === y ? state.streak : 0,
+  };
 }
 
 function defaultState(): VocaState {
@@ -33,6 +41,7 @@ function defaultState(): VocaState {
       blinkReadExample: false,
       blinkDirection: 'en-ko',
       autoAdvance: false,
+      cardMask: 'none',
     },
     selectedSectionId: 'foundation',
     selectedVolumeCode: 'V01',
@@ -105,7 +114,7 @@ export function useVocaStore() {
     document.documentElement.classList.toggle('dark', state.settings.darkMode);
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute('content', state.settings.darkMode ? '#111110' : '#F4F1EA');
+      meta.setAttribute('content', state.settings.darkMode ? '#0F1311' : '#F3F4F1');
     }
   }, [state.settings.darkMode]);
 
@@ -194,16 +203,11 @@ export function useVocaStore() {
     setState((prev) => {
       const now = Date.now();
       const existing = prev.progress[wordId] ?? createWordProgress(wordId, now);
-      return {
-        ...prev,
-        progress: {
-          ...prev.progress,
-          [wordId]: {
-            ...existing,
-            starred: !existing.starred,
-          },
-        },
-      };
+      const next = { ...existing, starred: !existing.starred };
+      const progress = { ...prev.progress, [wordId]: next };
+      // 공부한 적 없는 단어의 별표를 끄면 빈 기록을 남기지 않는다
+      if (!next.starred && next.lastReviewedAt === null) delete progress[wordId];
+      return { ...prev, progress };
     });
   }, []);
 

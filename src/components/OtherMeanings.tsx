@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { deckLabel, meaningVariants } from '../lib/senses';
+import { posLabel } from '../lib/pos';
 import type { WordEntry } from '../types/voca';
 
 /** 다른 권·절 단어장에 다른 뜻으로 실린 경우 접어 두었다가 펼쳐 보여 준다 */
@@ -20,18 +21,18 @@ export const OtherMeanings: React.FC<{ word: WordEntry; className?: string }> = 
           setOpen((o) => !o);
         }}
         aria-expanded={open}
-        className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[var(--muted)] hover:text-[var(--accent)]"
+        className="-my-1.5 inline-flex min-h-10 items-center gap-1 text-sm font-semibold text-muted"
       >
-        다른 권에서는 뜻 {variants.length}개 더
-        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
+        다른 권에 실린 뜻 {variants.length}개
+        <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <ul className="mt-1.5 space-y-1 border-l-2 border-[var(--line)] pl-2.5">
+        <ul className="mt-1 space-y-2 rounded-xl bg-subtle px-3.5 py-3">
           {variants.map((v) => (
-            <li key={v.meaning} className="text-[12.5px] leading-snug text-[var(--ink-soft)]">
-              <span className="font-bold">{v.meaning}</span>{' '}
-              <span className="font-mono-num text-[10.5px] text-[var(--muted)]">
-                {v.pos} · {v.decks.slice(0, 3).map(deckLabel).join(', ')}
+            <li key={v.meaning} className="text-sm leading-snug">
+              <span className="font-bold text-ink">{v.meaning}</span>
+              <span className="mt-0.5 block text-xs text-muted">
+                {posLabel(v.pos)} · {v.decks.slice(0, 3).map(deckLabel).join(', ')}
                 {v.decks.length > 3 ? ` 외 ${v.decks.length - 3}곳` : ''}
               </span>
             </li>
@@ -42,25 +43,8 @@ export const OtherMeanings: React.FC<{ word: WordEntry; className?: string }> = 
   );
 };
 
-/** "N권 출현" 표시를 누르면 무슨 뜻인지 짧게 알려 준다 */
-export const FreqBadge: React.FC<{ freq: number; total?: number; className?: string }> = ({
-  freq,
-  total = 15,
-  className = '',
-}) => {
-  const [open, setOpen] = useState(false);
-  return (
-    <button
-      type="button"
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={(e) => {
-        e.stopPropagation();
-        setOpen((o) => !o);
-      }}
-      title={`교재 ${total}권 중 ${freq}권에 나온 단어`}
-      className={`font-mono-num font-semibold text-[var(--accent)] ${className}`}
-    >
-      {open ? `교재 ${total}권 중 ${freq}권에 나온 단어` : `${freq}권 출현`}
-    </button>
-  );
-};
+/** "15권 중 3권": 교재 몇 권에 나온 단어인지 */
+export const FreqLabel: React.FC<{ freq: number; className?: string }> = ({ freq, className = '' }) =>
+  freq >= 2 ? (
+    <span className={`font-semibold whitespace-nowrap ${className}`}>15권 중 {freq}권</span>
+  ) : null;

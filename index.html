@@ -3,21 +3,27 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#F4F1EA" />
+    <meta name="theme-color" content="#F3F4F1" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="description" content="TOEIC 15권 전 범위 절별 영단어 아카이브 암기 앱" />
+    <meta name="apple-mobile-web-app-title" content="LEXIKON" />
+    <meta name="description" content="TOEIC 교재 15권의 절별 단어장을 카드·퀴즈로 외우고, 잊을 때쯤 다시 보는 단어 앱" />
+    <script>
+      // 어두운 화면을 쓰는 사람에게 첫 순간 흰 화면이 번쩍이지 않게, 그리기 전에 먼저 적용한다
+      try {
+        var saved = JSON.parse(localStorage.getItem('toeic_voca_studio_v1') || 'null');
+        if (saved && saved.settings && saved.settings.darkMode) {
+          document.documentElement.classList.add('dark');
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0F1311');
+        }
+      } catch (e) {}
+    </script>
+    <link rel="preload" href="/fonts/lexikon-sans.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/lexikon-serif.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" type="image/svg+xml" href="/icons/icon-192.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
-    />
-    <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400&display=swap"
-      rel="stylesheet"
-    />
+    <link rel="icon" type="image/png" sizes="48x48" href="/icons/favicon-48.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <title>LEXIKON · TOEIC 15권 단어장</title>
   </head>
   <body class="antialiased">

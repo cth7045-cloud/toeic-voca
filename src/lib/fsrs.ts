@@ -18,12 +18,23 @@ export function createWordProgress(wordId: string, now = Date.now()): WordProgre
   };
 }
 
+function isSameLocalDay(a: number, b: number): boolean {
+  const x = new Date(a);
+  const y = new Date(b);
+  return (
+    x.getFullYear() === y.getFullYear() &&
+    x.getMonth() === y.getMonth() &&
+    x.getDate() === y.getDate()
+  );
+}
+
 /**
  * FSRS-lite 간격 반복 스케줄러 (Stability S / Difficulty D 기반)
  * - 모름(again): 10분 후 재복습, status='unknown', 난이도(D) 상승
  * - 애매(hard): 1일(또는 간격*1.25) 후 복습, status='learning'
  * - 외움/완벽(good): 3일 → 7일 → 14일 → S*(1 + (11 - D)*0.22) 확장, 3회 이상·간격 7일 이상이면 mastered(완벽 암기)
  *   (애매보다 항상 간격이 길도록 첫 '외웠음'도 3일)
+ * - 같은 날 '외웠음'을 여러 번 눌러도 간격은 하루에 한 번만 늘어난다.
  */
 export function reviewWordFsrs(
   prev: WordProgress | undefined,
@@ -32,6 +43,17 @@ export function reviewWordFsrs(
   now = Date.now(),
 ): WordProgress {
   const base = prev ? { ...prev } : createWordProgress(wordId, now);
+
+  if (
+    rating === 'good' &&
+    base.lastRating === 'good' &&
+    base.lastReviewedAt !== null &&
+    base.intervalDays >= 1 &&
+    isSameLocalDay(base.lastReviewedAt, now)
+  ) {
+    return { ...base, lastReviewedAt: now };
+  }
+
   let { stability, difficulty, intervalDays, reps, lapses } = base;
   let dueAt: number;
   let status: WordProgress['status'];
@@ -45,7 +67,6 @@ export function reviewWordFsrs(
     dueAt = now + TEN_MIN_MS;
     status = 'unknown';
   } else if (rating === 'hard') {
-    reps = Math.max(1, reps);
     difficulty = Math.min(9.0, Number((difficulty + 0.25).toFixed(2)));
     intervalDays = intervalDays <= 1 ? 1 : Math.max(1, Math.round(intervalDays * 1.25));
     stability = Math.max(1.0, intervalDays);
@@ -98,13 +119,14 @@ export function previewIntervalLabel(
   wordId: string,
   rating: FsrsRating,
 ): string {
-  const next = reviewWordFsrs(prev, wordId, rating, 0);
+  const next = reviewWordFsrs(prev, wordId, rating);
   if (rating === 'again') return '10분 후';
   if (next.intervalDays === 1) return '내일';
   return `${next.intervalDays}일 후`;
 }
 
 export function isWordDue(p: WordProgress | undefined, now = Date.now()): boolean {
-  if (!p) return false;
+  // 별표만 찍고 아직 공부하지 않은 단어는 복습 대상이 아니다
+  if (!p || p.lastReviewedAt === null) return false;
   return p.dueAt <= now;
 }

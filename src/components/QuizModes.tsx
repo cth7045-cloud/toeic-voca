@@ -1,7 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Headphones, RotateCcw, Volume2 } from 'lucide-react';
-import { StudyHeader } from './StudyHeader';
-import { WordNotes } from './WordNotes';
+import { ArrowRight, Check, Lightbulb, Volume2, X } from 'lucide-react';
+import { posLabel } from '../lib/pos';
+import {
+  buildMatchRounds,
+  cleanOptionMeaning,
+  newSeed,
+  pickDistractors,
+  shuffleDeterministic,
+  shuffleRandom,
+} from '../lib/quiz';
 import { speakWord, stopSpeaking } from '../lib/tts';
 import type {
   ActiveDeckSession,
@@ -10,6 +17,13 @@ import type {
   VocaState,
   WordEntry,
 } from '../types/voca';
+import { StudyDone } from './StudyDone';
+import { StudyHeader } from './StudyHeader';
+import { WordNotes } from './WordNotes';
+import { Button, IconButton, Segmented, StudyFrame } from './ui';
+
+const QUIZ_SIZE = 20;
+const CLOZE_SIZE = 15;
 
 interface QuizModesProps {
   session: ActiveDeckSession;
@@ -20,44 +34,14 @@ interface QuizModesProps {
   onClose: () => void;
 }
 
-function shuffleDeterministic<T>(arr: T[], seedKey: string): T[] {
-  const copy = [...arr];
-  let seed = 0;
-  for (let i = 0; i < seedKey.length; i++) {
-    seed = (seed * 31 + seedKey.charCodeAt(i)) >>> 0;
-  }
-  for (let i = copy.length - 1; i > 0; i--) {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    const j = seed % (i + 1);
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
-
-/** 풀 때마다 순서가 달라지도록 매번 새로 섞는다 */
-function shuffleRandom<T>(arr: T[]): T[] {
-  const copy = [...arr];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
-
-const newSeed = () => Math.random().toString(36).slice(2);
-
-/** 보기에서 품사를 알려 주는 표시(불가산, 가산, 복수, U, C)는 빼서 답이 드러나지 않게 함 */
-const GIVEAWAY_TAG_RE = /\s*\((?:불가산|가산|복수형?|U|C)\)/g;
-export function cleanOptionMeaning(meaning: string): string {
-  return meaning.replace(GIVEAWAY_TAG_RE, '').replace(/\s{2,}/g, ' ').trim();
-}
-
-/** [n.], [v. phr.], [vt.] 같은 품사 표기를 n / v / adj 같은 큰 묶음으로 */
-function posGroup(pos: string): string {
-  const m = pos.toLowerCase().match(/[a-z]+/);
-  const g = m ? m[0] : '';
-  if (g === 'vi' || g === 'vt') return 'v';
-  return g;
+interface ModeProps {
+  session: ActiveDeckSession;
+  poolWords: WordEntry[];
+  allWords: WordEntry[];
+  state: VocaState;
+  onSwitchMode?: (mode: StudyMode) => void;
+  onRateWord: (wordId: string, rating: FsrsRating) => void;
+  onClose: () => void;
 }
 
 /** 정답 처리 뒤 자동으로 다음 문제로 넘어가기 (설정에서 켰을 때만) */
@@ -65,7 +49,7 @@ function useAutoAdvance(active: boolean, onAdvance: () => void) {
   const cbRef = useRef(onAdvance);
   cbRef.current = onAdvance;
   useEffect(() => {
-    if (!active) return;
+    if (!active) return undefined;
     const t = window.setTimeout(() => cbRef.current(), 1000);
     return () => window.clearTimeout(t);
   }, [active]);
@@ -84,7 +68,7 @@ function useChoiceKeys(
   pickRef.current = onPick;
   nextRef.current = onNext;
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) return undefined;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
@@ -104,6 +88,17 @@ function useChoiceKeys(
   }, [enabled, count, answered]);
 }
 
+/** 위쪽 "3/20" 표시. 틀린 문제를 다시 풀 때는 "다시 1/2"로 바꿔서, 전체 문제 수가 늘어나 보이지 않게 한다 */
+function progressOf(idx: number, base: number, queue: number) {
+  const retry = idx >= base;
+  return {
+    retry,
+    text: retry ? `다시 ${idx - base + 1}/${queue - base}` : `${idx + 1}/${base}`,
+    ratio: retry ? (idx - base + 1) / Math.max(1, queue - base) : (idx + 1) / base,
+    tone: retry ? ('accent' as const) : ('primary' as const),
+  };
+}
+
 export const QuizModes: React.FC<QuizModesProps> = ({
   session,
   wordsMap,
@@ -116,11 +111,7 @@ export const QuizModes: React.FC<QuizModesProps> = ({
     () => session.wordIds.map((id) => wordsMap[id]).filter((w): w is WordEntry => Boolean(w)),
     [session.wordIds, wordsMap],
   );
-
-  const fallbackPool = useMemo(
-    () => (poolWords.length >= 6 ? poolWords : Object.values(wordsMap).slice(0, 60)),
-    [poolWords, wordsMap],
-  );
+  const allWords = useMemo(() => Object.values(wordsMap), [wordsMap]);
 
   // 틀린 단어는 같은 세션 안에서 다시 출제되는데, 그때 맞혀도 '외움'으로 덮어쓰면
   // '모르는 단어' 목록에서 사라진다. 이번 세션에서 한 번이라도 틀린 단어는 '모름' 기록을 유지한다.
@@ -141,87 +132,159 @@ export const QuizModes: React.FC<QuizModesProps> = ({
     [onRateWord],
   );
 
-  if (session.mode === 'match') {
-    return (
-      <SpeedMatchMode
-        session={session}
-        poolWords={poolWords}
-        state={state}
-        onSwitchMode={onSwitchMode}
-        onRateWord={rateInSession}
-        onClose={onClose}
-      />
-    );
-  }
-  if (session.mode === 'cloze') {
-    return (
-      <ClozeContextMode
-        session={session}
-        poolWords={poolWords}
-        fallbackPool={fallbackPool}
-        state={state}
-        onSwitchMode={onSwitchMode}
-        onRateWord={rateInSession}
-        onClose={onClose}
-      />
-    );
-  }
-  return (
-    <SpeedQuizMode
-      session={session}
-      poolWords={poolWords}
-      fallbackPool={fallbackPool}
-      state={state}
-      onSwitchMode={onSwitchMode}
-      onRateWord={rateInSession}
-      onClose={onClose}
-    />
-  );
+  const props: ModeProps = {
+    session,
+    poolWords,
+    allWords,
+    state,
+    onRateWord: rateInSession,
+    onSwitchMode: onSwitchMode
+      ? (m) => {
+          stopSpeaking();
+          onSwitchMode(m);
+        }
+      : undefined,
+    onClose: () => {
+      stopSpeaking();
+      onClose();
+    },
+  };
+
+  if (session.mode === 'match') return <MatchMode {...props} />;
+  if (session.mode === 'cloze') return <ClozeMode {...props} />;
+  return <ChoiceMode {...props} />;
 };
 
-/* ==================== 1) 1초 퀴즈 ==================== */
-const SpeedQuizMode: React.FC<{
-  session: ActiveDeckSession;
-  poolWords: WordEntry[];
-  fallbackPool: WordEntry[];
-  state: VocaState;
-  onSwitchMode?: (mode: StudyMode) => void;
-  onRateWord: (wordId: string, rating: FsrsRating) => void;
-  onClose: () => void;
-}> = ({ session, poolWords, fallbackPool, state, onSwitchMode, onRateWord, onClose }) => {
-  const [quizType, setQuizType] = useState<'en-ko' | 'ko-en' | 'audio'>('en-ko');
+type OptionState = 'idle' | 'correct' | 'wrong' | 'dim';
+
+function optionState(i: number, selected: number | null, answerIdx: number): OptionState {
+  if (selected === null) return 'idle';
+  if (i === answerIdx) return 'correct';
+  return i === selected ? 'wrong' : 'dim';
+}
+
+const OPTION_STYLE: Record<OptionState, string> = {
+  idle: 'border-line bg-card text-ink active:bg-subtle',
+  correct: 'border-green bg-green-soft text-green',
+  wrong: 'border-accent bg-accent-soft text-accent',
+  dim: 'border-line bg-card text-muted',
+};
+
+const Option: React.FC<{
+  index: number;
+  state: OptionState;
+  english: boolean;
+  onPick: () => void;
+  children: React.ReactNode;
+}> = ({ index, state, english, onPick, children }) => (
+  <button
+    type="button"
+    disabled={state !== 'idle'}
+    onClick={onPick}
+    className={`flex min-h-[3.5rem] w-full items-center gap-3 rounded-2xl border px-4 py-2.5 text-left transition-colors ${OPTION_STYLE[state]} ${
+      state === 'wrong' ? 'animate-shake' : ''
+    }`}
+  >
+    <span className="w-4 shrink-0 text-center text-sm font-bold opacity-60" aria-hidden="true">
+      {index + 1}
+    </span>
+    <span className={`min-w-0 flex-1 ${english ? 'headword text-[1.25rem]' : 'text-base leading-snug font-semibold'}`}>
+      {children}
+    </span>
+    {state === 'correct' && <Check className="h-5 w-5 shrink-0" strokeWidth={2.6} aria-label="정답" />}
+    {state === 'wrong' && <X className="h-5 w-5 shrink-0" strokeWidth={2.6} aria-label="고른 답" />}
+  </button>
+);
+
+/** 문제 위, 보기 아래, 맨 밑 '다음' 버튼. 답을 고른 뒤에도 자리가 움직이지 않는다 */
+const QuizLayout: React.FC<{
+  answered: boolean;
+  onNext: () => void;
+  question: React.ReactNode;
+  options: React.ReactNode;
+}> = ({ answered, onNext, question, options }) => (
+  <>
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-4">
+      <div className="my-auto">{question}</div>
+    </div>
+    <div className="shrink-0 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      {options}
+      <div className="mt-3 h-[3.25rem]">
+        {answered ? (
+          <Button className="animate-fade-in w-full" onClick={onNext}>
+            다음 <ArrowRight className="h-5 w-5" />
+          </Button>
+        ) : (
+          <p className="flex h-full items-center justify-center text-sm text-muted">
+            알맞은 답을 하나 골라 주세요
+          </p>
+        )}
+      </div>
+    </div>
+  </>
+);
+
+const Verdict: React.FC<{ ok: boolean; retryNote?: boolean }> = ({ ok, retryNote = true }) => (
+  <p role="status" className={`text-sm font-bold ${ok ? 'text-green' : 'text-accent'}`}>
+    {ok ? '맞았어요' : retryNote ? '아쉬워요. 끝에서 한 번 더 나와요' : '아쉬워요'}
+  </p>
+);
+
+/* ==================== 1) 4지선다 퀴즈 ==================== */
+type QuizType = 'en-ko' | 'ko-en' | 'audio';
+const QUIZ_TYPES = [
+  ['en-ko', '영어 → 뜻'],
+  ['ko-en', '뜻 → 영어'],
+  ['audio', '듣고 뜻'],
+] as const;
+
+const ChoiceMode: React.FC<ModeProps> = ({
+  session,
+  poolWords,
+  allWords,
+  state,
+  onSwitchMode,
+  onRateWord,
+  onClose,
+}) => {
+  const [quizType, setQuizType] = useState<QuizType>('en-ko');
   const [runSeed, setRunSeed] = useState(newSeed);
-  const [queue, setQueue] = useState<WordEntry[]>(() => shuffleRandom(poolWords).slice(0, 20));
+  const [queue, setQueue] = useState<WordEntry[]>(() => shuffleRandom(poolWords).slice(0, QUIZ_SIZE));
+  const base = Math.min(QUIZ_SIZE, poolWords.length);
   const [idx, setIdx] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
   const [combo, setCombo] = useState(0);
   const [maxCombo, setMaxCombo] = useState(0);
-  const [correctCnt, setCorrectCnt] = useState(0);
-  const [totalAnswered, setTotalAnswered] = useState(0);
+  const [firstTryOk, setFirstTryOk] = useState(0);
 
   const cur = queue[idx];
   const finished = idx >= queue.length;
+  const say = useCallback(
+    (text: string) =>
+      speakWord(text, { accent: state.settings.accent, rate: state.settings.speechRate }),
+    [state.settings.accent, state.settings.speechRate],
+  );
 
   useEffect(() => {
     setSelected(null);
     if (cur && (quizType === 'audio' || (quizType === 'en-ko' && state.settings.autoSpeak))) {
-      speakWord(cur.word, { accent: state.settings.accent, rate: state.settings.speechRate });
+      say(cur.word);
     }
     return () => stopSpeaking();
-  }, [idx, cur, quizType, state.settings.accent, state.settings.speechRate, state.settings.autoSpeak]);
+  }, [idx, cur, quizType, say, state.settings.autoSpeak]);
 
   const choices = useMemo(() => {
     if (!cur) return { list: [] as WordEntry[], answerIdx: 0 };
-    const others = shuffleDeterministic(
-      fallbackPool.filter((w) => w.id !== cur.id && w.meaning !== cur.meaning),
-      `${runSeed}-${cur.id}-${idx}-${quizType}`,
-    ).slice(0, 3);
-    const combined = shuffleDeterministic([cur, ...others], `${runSeed}-${cur.id}-opts-${idx}`);
-    return { list: combined, answerIdx: combined.findIndex((w) => w.id === cur.id) };
-  }, [cur, fallbackPool, idx, quizType, runSeed]);
+    const others = pickDistractors(cur, poolWords, allWords, `${runSeed}-${cur.id}-${idx}`);
+    const list = shuffleDeterministic([cur, ...others], `${runSeed}-${cur.id}-opts-${idx}`);
+    return { list, answerIdx: list.findIndex((w) => w.id === cur.id) };
+  }, [cur, poolWords, allWords, idx, runSeed]);
 
   const answered = selected !== null;
-  const goNextQuestion = () => setIdx((i) => i + 1);
+  const goNextQuestion = () => {
+    setSelected(null);
+    setIdx((i) => i + 1);
+  };
   useAutoAdvance(
     Boolean(state.settings.autoAdvance) && !finished && answered && selected === choices.answerIdx,
     goNextQuestion,
@@ -230,24 +293,24 @@ const SpeedQuizMode: React.FC<{
   useChoiceKeys(!finished, choices.list.length, answered, (i) => pickRef.current(i), goNextQuestion);
 
   if (finished) {
-    const acc = totalAnswered ? Math.round((correctCnt / totalAnswered) * 100) : 100;
     return (
-      <EditorialDone
+      <StudyDone
         session={session}
-        headline="퀴즈 완료"
-        aLabel="정확도"
-        aVal={`${acc}%`}
-        bLabel="최고 연속 정답"
-        bVal={`${maxCombo}`}
+        headline="퀴즈를 다 풀었어요"
+        stats={[
+          { label: '한 번에 맞힌 문제', value: `${firstTryOk}/${base}`, tone: 'green' },
+          { label: '연속으로 맞힌 최고 기록', value: `${maxCombo}개` },
+        ]}
+        retryLabel="새 문제로 다시"
         onSwitchMode={onSwitchMode}
         onRetry={() => {
           setRunSeed(newSeed());
-          setQueue(shuffleRandom(poolWords).slice(0, 20));
+          setQueue(shuffleRandom(poolWords).slice(0, QUIZ_SIZE));
           setIdx(0);
+          setSelected(null);
           setCombo(0);
           setMaxCombo(0);
-          setCorrectCnt(0);
-          setTotalAnswered(0);
+          setFirstTryOk(0);
         }}
         onClose={onClose}
       />
@@ -256,20 +319,18 @@ const SpeedQuizMode: React.FC<{
 
   if (!cur) return null;
   const isOk = selected === choices.answerIdx;
+  const pos = progressOf(idx, base, queue.length);
 
   const handlePick = (oi: number) => {
     if (selected !== null) return;
     setSelected(oi);
     const ok = oi === choices.answerIdx;
-    setTotalAnswered((n) => n + 1);
     onRateWord(cur.id, ok ? 'good' : 'again');
     if (ok) {
-      setCorrectCnt((n) => n + 1);
-      setCombo((c) => {
-        const nxt = c + 1;
-        setMaxCombo((m) => Math.max(m, nxt));
-        return nxt;
-      });
+      if (!pos.retry) setFirstTryOk((n) => n + 1);
+      const next = combo + 1;
+      setCombo(next);
+      setMaxCombo((m) => Math.max(m, next));
     } else {
       setCombo(0);
       setQueue((prev) => [...prev, cur]);
@@ -278,277 +339,205 @@ const SpeedQuizMode: React.FC<{
   pickRef.current = handlePick;
 
   return (
-    <div className="fixed inset-0 z-50 mx-auto flex max-w-[440px] flex-col border-x border-[var(--line)] bg-[var(--paper)] text-[var(--ink)]">
+    <StudyFrame>
       <StudyHeader
         session={session}
-        rightText={`${String(idx + 1).padStart(2, '0')} / ${String(queue.length).padStart(2, '0')}`}
-        onSwitchMode={(m) => {
-          stopSpeaking();
-          onSwitchMode?.(m);
-        }}
-        onClose={() => {
-          stopSpeaking();
-          onClose();
-        }}
+        rightText={pos.text}
+        progress={pos.ratio}
+        progressTone={pos.tone}
+        onSwitchMode={onSwitchMode}
+        onClose={onClose}
       />
 
-      <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-2.5 text-[12px]">
-        <div className="flex gap-4">
-          {(
-            [
-              ['en-ko', '영→한'],
-              ['ko-en', '한→영'],
-              ['audio', '듣기'],
-            ] as const
-          ).map(([k, lbl]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setQuizType(k)}
-              className={`font-bold ${
-                quizType === k ? 'text-[var(--accent)] underline underline-offset-4' : 'text-[var(--muted)]'
-              }`}
-            >
-              {lbl}
-            </button>
-          ))}
-        </div>
-        {combo >= 2 && (
-          <span className="font-mono-num text-[11.5px] font-semibold text-[var(--accent)]">
-            {combo}연속 정답
-          </span>
-        )}
-      </div>
+      <Segmented
+        label="문제 종류"
+        options={QUIZ_TYPES}
+        value={quizType}
+        onChange={(t) => {
+          if (!answered) setQuizType(t);
+        }}
+        className={`mx-4 mt-3 shrink-0 ${answered ? 'opacity-50' : ''}`}
+      />
 
-      <div className="flex-1 overflow-y-auto px-5 pt-6 pb-40">
-        <div className="border-b border-[var(--line-strong)] pb-6">
-          <span className="font-mono-num text-[11px] text-[var(--muted)]">{cur.pos}</span>
-
-          {quizType === 'en-ko' && (
-            <>
-              <h2 className="font-editorial mt-2 text-[40px] font-semibold leading-tight tracking-[-0.02em] text-[var(--ink)]">
-                {cur.word}
+      <QuizLayout
+        answered={answered}
+        onNext={goNextQuestion}
+        question={
+          <>
+            {quizType === 'ko-en' && !answered ? (
+              <h2 className="text-[1.75rem] leading-snug font-extrabold">
+                {cleanOptionMeaning(cur.meaning, cur.word)}
               </h2>
-              <div className="mt-2.5 flex items-center gap-2.5">
+            ) : quizType === 'audio' && !answered ? (
+              <div className="flex flex-col items-center gap-4 text-center">
                 <button
                   type="button"
-                  onClick={() =>
-                    speakWord(cur.word, { accent: state.settings.accent, rate: state.settings.speechRate })
-                  }
-                  className="inline-flex items-center gap-1 text-[12px] font-bold text-[var(--muted)] hover:text-[var(--ink)]"
+                  aria-label="다시 듣기"
+                  onClick={() => say(cur.word)}
+                  className="flex h-20 w-20 items-center justify-center rounded-full bg-primary text-on-primary transition-transform active:scale-95"
                 >
-                  <Volume2 className="h-4 w-4" /> 발음
+                  <Volume2 className="h-8 w-8" />
                 </button>
-                <span className="font-mono-num text-[12px] text-[var(--muted)]">{cur.ipaUs}</span>
+                <p className="text-base font-semibold text-soft">듣고 뜻을 골라 주세요</p>
               </div>
-            </>
-          )}
+            ) : (
+              <>
+                {answered && <Verdict ok={isOk} />}
+                <div className="mt-1 flex items-center gap-1">
+                  <h2 className={`headword ${cur.word.length > 13 ? 'text-[2rem]' : 'text-[2.625rem]'}`}>{cur.word}</h2>
+                  <IconButton label={`${cur.word} 발음 듣기`} onClick={() => say(cur.word)} className="text-ink">
+                    <Volume2 className="h-[1.375rem] w-[1.375rem]" />
+                  </IconButton>
+                </div>
+                {!answered && cur.ipaUs && <p className="mt-1.5 text-[0.9375rem] text-muted">{cur.ipaUs}</p>}
+              </>
+            )}
 
-          {quizType === 'ko-en' && (
-            <h2 className="mt-3 text-[26px] font-bold leading-snug text-[var(--ink)]">
-              {cleanOptionMeaning(cur.meaning)}
-            </h2>
-          )}
-
-          {quizType === 'audio' && (
-            <div className="flex items-center gap-4 pt-3">
-              <button
-                type="button"
-                onClick={() =>
-                  speakWord(cur.word, { accent: state.settings.accent, rate: state.settings.speechRate })
-                }
-                className="archival-btn flex h-13 w-13 items-center justify-center rounded-full bg-[var(--accent)] text-white"
-              >
-                <Headphones className="h-5 w-5" />
-              </button>
-              <div>
-                <p className="text-[14px] font-bold text-[var(--ink)]">소리를 듣고 뜻을 고르세요</p>
-                {selected !== null && (
-                  <p className="font-editorial mt-0.5 text-[22px] font-semibold text-[var(--accent)]">
-                    {cur.word}
-                  </p>
-                )}
+            {answered && (
+              <div className="animate-fade-in mt-2.5 space-y-2.5">
+                <p className="text-lg leading-snug font-bold">
+                  {cur.meaning}
+                  <span className="ml-2 text-[0.8125rem] font-semibold text-muted">
+                    {posLabel(cur.pos, { detail: true })}
+                  </span>
+                </p>
+                {cur.notes && <WordNotes notes={cur.notes} />}
               </div>
-            </div>
-          )}
-        </div>
-
-        <div className="divide-y divide-[var(--line)] border-b border-[var(--line)]">
-          {choices.list.map((opt, oi) => {
-            const isAns = oi === choices.answerIdx;
-            const isSel = selected === oi;
-            let bg = 'transparent';
-            let fg = 'var(--ink)';
-            if (selected !== null && isAns) {
-              bg = 'var(--olive-soft)';
-              fg = 'var(--olive)';
-            } else if (selected !== null && isSel && !isAns) {
-              bg = 'var(--accent-soft)';
-              fg = 'var(--accent)';
-            }
-            return (
-              <button
+            )}
+          </>
+        }
+        options={
+          <div className="space-y-2">
+            {choices.list.map((opt, oi) => (
+              <Option
                 key={opt.id}
-                type="button"
-                disabled={selected !== null}
-                onClick={() => handlePick(oi)}
-                style={{ backgroundColor: bg, color: fg }}
-                className="flex w-full items-baseline gap-4 px-2 py-4 text-left transition-colors hover:bg-[var(--subtle)]/60"
+                index={oi}
+                state={optionState(oi, selected, choices.answerIdx)}
+                english={quizType === 'ko-en'}
+                onPick={() => handlePick(oi)}
               >
-                <span className="font-mono-num text-[11.5px] text-[var(--muted)]">
-                  {oi + 1}
-                </span>
-                <span className={`${quizType === 'ko-en' ? 'font-editorial text-[21px]' : 'text-[15.5px]'} font-bold`}>
-                  {quizType === 'ko-en' ? opt.word : cleanOptionMeaning(opt.meaning)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {selected !== null && (
-        <div
-          className="animate-fade-up fixed right-0 bottom-0 left-0 mx-auto max-w-[440px] border-t-2 px-5 pt-4 pb-5"
-          style={{
-            backgroundColor: 'var(--card)',
-            borderColor: isOk ? 'var(--olive)' : 'var(--accent)',
-          }}
-        >
-          <p
-            className="font-mono-num text-[11.5px] font-semibold tracking-[0.08em]"
-            style={{ color: isOk ? 'var(--olive)' : 'var(--accent)' }}
-          >
-            {isOk ? '정답' : '오답 · 이 단어는 뒤에서 한 번 더 나와요'}
-          </p>
-          <p className="mt-1 text-[14px] font-bold text-[var(--ink)]">
-            {cur.word} — {cur.meaning}
-          </p>
-          {cur.notes && (
-            <div className="mt-1.5">
-              <WordNotes notes={cur.notes} compact />
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={goNextQuestion}
-            className="archival-btn mt-3.5 w-full bg-[var(--ink)] py-3 text-[14px] font-bold text-[var(--paper)]"
-          >
-            다음 단어
-          </button>
-        </div>
-      )}
-    </div>
+                {quizType === 'ko-en' ? opt.word : cleanOptionMeaning(opt.meaning, opt.word)}
+              </Option>
+            ))}
+          </div>
+        }
+      />
+    </StudyFrame>
   );
 };
 
-/* ==================== 2) 예문 빈칸 (Cloze) ==================== */
-const ClozeContextMode: React.FC<{
-  session: ActiveDeckSession;
-  poolWords: WordEntry[];
-  fallbackPool: WordEntry[];
-  state: VocaState;
-  onSwitchMode?: (mode: StudyMode) => void;
-  onRateWord: (wordId: string, rating: FsrsRating) => void;
-  onClose: () => void;
-}> = ({ session, poolWords, fallbackPool, state, onSwitchMode, onRateWord, onClose }) => {
-  const [runSeed, setRunSeed] = useState(newSeed);
-  const clozeItems = useMemo(() => {
-    const valid: { entry: WordEntry; blanked: string }[] = [];
-    for (const w of shuffleDeterministic(poolWords, runSeed)) {
-      if (!w.example || w.word.includes(' ') || w.word.length < 3) continue;
-      const re = new RegExp(`\\b${w.word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-      if (!re.test(w.example)) continue;
-      valid.push({ entry: w, blanked: w.example.replace(re, '_____') });
-      if (valid.length >= 15) break;
-    }
-    return valid;
-  }, [poolWords, runSeed]);
+/* ==================== 2) 예문 빈칸 ==================== */
+interface ClozeItem {
+  entry: WordEntry;
+  before: string;
+  after: string;
+}
 
-  const [queue, setQueue] = useState(clozeItems);
+function buildClozeItems(words: WordEntry[], seed: string): ClozeItem[] {
+  const out: ClozeItem[] = [];
+  for (const w of shuffleDeterministic(words, seed)) {
+    if (!w.example || w.word.includes(' ') || w.word.length < 3) continue;
+    const re = new RegExp(`\\b${w.word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+    const hit = re.exec(w.example);
+    if (!hit) continue;
+    out.push({
+      entry: w,
+      before: w.example.slice(0, hit.index),
+      after: w.example.slice(hit.index + hit[0].length),
+    });
+    if (out.length >= CLOZE_SIZE) break;
+  }
+  return out;
+}
+
+const ClozeMode: React.FC<ModeProps> = ({
+  session,
+  poolWords,
+  allWords,
+  state,
+  onSwitchMode,
+  onRateWord,
+  onClose,
+}) => {
+  const [runSeed, setRunSeed] = useState(newSeed);
+  const items = useMemo(() => buildClozeItems(poolWords, runSeed), [poolWords, runSeed]);
+  const [queue, setQueue] = useState(items);
   useEffect(() => {
-    setQueue(clozeItems);
-  }, [clozeItems]);
+    setQueue(items);
+  }, [items]);
+  const base = items.length;
   const [hintShown, setHintShown] = useState(false);
   const [idx, setIdx] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
-  const [correctCnt, setCorrectCnt] = useState(0);
-  const [totalAnswered, setTotalAnswered] = useState(0);
+  const [firstTryOk, setFirstTryOk] = useState(0);
 
   const cur = queue[idx];
   const finished = idx >= queue.length;
 
   const choices = useMemo(() => {
     if (!cur) return { list: [] as WordEntry[], answerIdx: 0 };
-    const candidates = fallbackPool.filter(
-      (w) =>
-        w.id !== cur.entry.id &&
-        !w.word.includes(' ') &&
-        w.word.toLowerCase() !== cur.entry.word.toLowerCase(),
-    );
+    const seed = `${runSeed}-${cur.entry.id}-cl-${idx}`;
     // 같은 품사끼리 보기를 만들어서 품사만 보고 답을 고를 수 없게 함
-    const group = posGroup(cur.entry.pos);
-    const samePos = candidates.filter((w) => posGroup(w.pos) === group);
-    const base = shuffleDeterministic(samePos, `${runSeed}-${cur.entry.id}-cl-${idx}`).slice(0, 3);
-    const others =
-      base.length >= 3
-        ? base
-        : [
-            ...base,
-            ...shuffleDeterministic(
-              candidates.filter((w) => !base.includes(w)),
-              `${runSeed}-${cur.entry.id}-cl2-${idx}`,
-            ).slice(0, 3 - base.length),
-          ];
-    const combined = shuffleDeterministic(
-      [cur.entry, ...others],
-      `${runSeed}-${cur.entry.id}-cl-o-${idx}`,
-    );
-    return { list: combined, answerIdx: combined.findIndex((w) => w.id === cur.entry.id) };
-  }, [cur, fallbackPool, idx, runSeed]);
-
-  useEffect(() => {
-    setHintShown(false);
-  }, [idx]);
+    const others = pickDistractors(cur.entry, poolWords, allWords, seed, { singleWordOnly: true });
+    const list = shuffleDeterministic([cur.entry, ...others], `${seed}-o`);
+    return { list, answerIdx: list.findIndex((w) => w.id === cur.entry.id) };
+  }, [cur, poolWords, allWords, idx, runSeed]);
 
   const answered = selected !== null;
   const goNextQuestion = () => {
     setSelected(null);
+    setHintShown(false);
     setIdx((i) => i + 1);
   };
   useAutoAdvance(
-    Boolean(state.settings.autoAdvance) &&
-      !finished &&
-      answered &&
-      selected === choices.answerIdx,
+    Boolean(state.settings.autoAdvance) && !finished && answered && selected === choices.answerIdx,
     goNextQuestion,
   );
   const pickRef = useRef<(i: number) => void>(() => {});
   useChoiceKeys(
-    clozeItems.length > 0 && !finished,
+    base > 0 && !finished,
     choices.list.length,
     answered,
     (i) => pickRef.current(i),
     goNextQuestion,
   );
 
-  if (!clozeItems.length || finished) {
-    const acc = totalAnswered ? Math.round((correctCnt / totalAnswered) * 100) : 100;
+  if (!base) {
     return (
-      <EditorialDone
+      <StudyFrame>
+        <StudyHeader session={session} onSwitchMode={onSwitchMode} onClose={onClose} />
+        <div className="flex flex-1 flex-col justify-center px-6">
+          <h2 className="text-2xl leading-snug font-extrabold">빈칸으로 낼 예문이 없어요</h2>
+          <p className="mt-2 text-[0.9375rem] text-soft">
+            이 단어들은 예문 속 모양이 달라서 빈칸 문제를 만들 수 없어요. 카드나 퀴즈로 외워 보세요.
+          </p>
+          {onSwitchMode && (
+            <Button className="mt-6" onClick={() => onSwitchMode('quiz')}>
+              퀴즈로 풀기
+            </Button>
+          )}
+        </div>
+      </StudyFrame>
+    );
+  }
+
+  if (finished) {
+    return (
+      <StudyDone
         session={session}
-        headline={clozeItems.length ? '빈칸 문제 완료' : '빈칸 문제로 낼 예문이 없어요'}
-        aLabel="정확도"
-        aVal={`${acc}%`}
-        bLabel="문장 수"
-        bVal={`${clozeItems.length}`}
+        headline="빈칸을 다 채웠어요"
+        stats={[
+          { label: '한 번에 맞힌 문제', value: `${firstTryOk}/${base}`, tone: 'green' },
+          { label: '다시 푼 문제', value: `${queue.length - base}개`, tone: 'accent' },
+        ]}
+        retryLabel="새 문제로 다시"
         onSwitchMode={onSwitchMode}
         onRetry={() => {
           setRunSeed(newSeed());
           setIdx(0);
           setSelected(null);
-          setCorrectCnt(0);
-          setTotalAnswered(0);
+          setHintShown(false);
+          setFirstTryOk(0);
         }}
         onClose={onClose}
       />
@@ -556,163 +545,113 @@ const ClozeContextMode: React.FC<{
   }
 
   const isOk = selected === choices.answerIdx;
-  const filledWord = selected !== null ? choices.list[selected]?.word : null;
-  const parts = cur.blanked.split('_____');
+  const pos = progressOf(idx, base, queue.length);
+  const blankColor = answered ? (isOk ? 'var(--green)' : 'var(--accent)') : 'var(--ink)';
 
   const handlePick = (oi: number) => {
     if (selected !== null) return;
     setSelected(oi);
     const ok = oi === choices.answerIdx;
-    setTotalAnswered((n) => n + 1);
     onRateWord(cur.entry.id, ok ? 'good' : 'again');
-    if (ok) setCorrectCnt((n) => n + 1);
-    else setQueue((prev) => [...prev, cur]);
+    if (ok) {
+      if (!pos.retry) setFirstTryOk((n) => n + 1);
+    } else {
+      setQueue((prev) => [...prev, cur]);
+    }
     speakWord(cur.entry.example, { accent: state.settings.accent, rate: state.settings.speechRate });
   };
   pickRef.current = handlePick;
 
   return (
-    <div className="fixed inset-0 z-50 mx-auto flex max-w-[440px] flex-col border-x border-[var(--line)] bg-[var(--paper)] text-[var(--ink)]">
+    <StudyFrame>
       <StudyHeader
         session={session}
-        rightText={`${String(idx + 1).padStart(2, '0')} / ${String(queue.length).padStart(2, '0')}`}
-        onSwitchMode={(m) => {
-          stopSpeaking();
-          onSwitchMode?.(m);
-        }}
-        onClose={() => {
-          stopSpeaking();
-          onClose();
-        }}
+        rightText={pos.text}
+        progress={pos.ratio}
+        progressTone={pos.tone}
+        onSwitchMode={onSwitchMode}
+        onClose={onClose}
       />
-
-      <div className="flex-1 overflow-y-auto px-5 pt-7 pb-40">
-        {hintShown || answered ? (
-          <span className="text-[12px] font-semibold text-[var(--accent)]">
-            힌트 · {cur.entry.meaning} <span className="font-mono-num">{cur.entry.pos}</span>
-          </span>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setHintShown(true)}
-            className="text-[12px] font-semibold text-[var(--muted)] underline underline-offset-4 hover:text-[var(--accent)]"
-          >
-            힌트 보기
-          </button>
-        )}
-
-        <p className="font-editorial mt-4 border-b border-[var(--line-strong)] pb-6 text-[24px] leading-relaxed text-[var(--ink)]">
-          {parts[0]}
-          <span
-            className="mx-1 inline-block min-w-[78px] border-b-2 px-2 text-center font-semibold"
-            style={{
-              borderColor:
-                selected === null
-                  ? 'var(--accent)'
-                  : isOk
-                    ? 'var(--olive)'
-                    : 'var(--accent)',
-              color:
-                selected === null
-                  ? 'var(--muted)'
-                  : isOk
-                    ? 'var(--olive)'
-                    : 'var(--accent)',
-            }}
-          >
-            {filledWord || '_____'}
-          </span>
-          {parts[1]}
-        </p>
-
-        <div className="mt-5 grid grid-cols-2 gap-2.5">
-          {choices.list.map((opt, oi) => {
-            const isAns = oi === choices.answerIdx;
-            const isSel = selected === oi;
-            let bg = 'var(--card)';
-            let fg = 'var(--ink)';
-            if (selected !== null && isAns) {
-              bg = 'var(--olive-soft)';
-              fg = 'var(--olive)';
-            } else if (selected !== null && isSel && !isAns) {
-              bg = 'var(--accent-soft)';
-              fg = 'var(--accent)';
-            }
-            return (
+      <QuizLayout
+        answered={answered}
+        onNext={goNextQuestion}
+        question={
+          <>
+            {answered && <Verdict ok={isOk} />}
+            <p className="mt-1 text-[1.375rem] leading-[1.6] font-medium">
+              {cur.before}
+              <span
+                className="mx-0.5 inline-block min-w-[5.5rem] border-b-2 px-1.5 text-center leading-tight font-bold"
+                style={{ borderColor: blankColor, color: blankColor }}
+              >
+                {answered ? cur.entry.word : <span className="sr-only">빈칸</span>}
+                {!answered && ' '}
+              </span>
+              {cur.after}
+            </p>
+            {answered ? (
+              <div className="animate-fade-in mt-3 space-y-2.5">
+                {cur.entry.exampleKo && (
+                  <p className="text-[0.9375rem] leading-normal text-soft">{cur.entry.exampleKo}</p>
+                )}
+                <p className="text-base font-bold">
+                  {cur.entry.word} <span className="font-semibold text-soft">{cur.entry.meaning}</span>
+                </p>
+              </div>
+            ) : hintShown ? (
+              <p className="animate-fade-in mt-4 text-base font-semibold text-soft">
+                {cleanOptionMeaning(cur.entry.meaning, cur.entry.word)}
+              </p>
+            ) : (
               <button
-                key={opt.id}
                 type="button"
-                disabled={selected !== null}
-                onClick={() => handlePick(oi)}
-                style={{ backgroundColor: bg, color: fg }}
-                className="archival-btn font-editorial py-3.5 text-[19px] font-semibold"
+                onClick={() => setHintShown(true)}
+                className="mt-2.5 -ml-1 inline-flex min-h-11 items-center gap-1.5 px-1 text-[0.9375rem] font-semibold text-muted"
+              >
+                <Lightbulb className="h-[1.125rem] w-[1.125rem]" /> 뜻 힌트 보기
+              </button>
+            )}
+          </>
+        }
+        options={
+          <div className="space-y-2">
+            {choices.list.map((opt, oi) => (
+              <Option
+                key={opt.id}
+                index={oi}
+                state={optionState(oi, selected, choices.answerIdx)}
+                english
+                onPick={() => handlePick(oi)}
               >
                 {opt.word}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {selected !== null && (
-        <div
-          className="animate-fade-up fixed right-0 bottom-0 left-0 mx-auto max-w-[440px] border-t-2 px-5 pt-4 pb-5"
-          style={{
-            backgroundColor: 'var(--card)',
-            borderColor: isOk ? 'var(--olive)' : 'var(--accent)',
-          }}
-        >
-          <p
-            className="font-mono-num text-[11.5px] font-semibold"
-            style={{ color: isOk ? 'var(--olive)' : 'var(--accent)' }}
-          >
-            {isOk ? '정답' : `정답 · ${cur.entry.word}`}
-          </p>
-          {cur.entry.exampleKo && (
-            <p className="mt-1 text-[13px] font-medium text-[var(--ink)]">{cur.entry.exampleKo}</p>
-          )}
-          {cur.entry.notes && (
-            <div className="mt-1">
-              <WordNotes notes={cur.entry.notes} compact />
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={goNextQuestion}
-            className="archival-btn mt-3.5 w-full bg-[var(--ink)] py-3 text-[14px] font-bold text-[var(--paper)]"
-          >
-            계속하기
-          </button>
-        </div>
-      )}
-    </div>
+              </Option>
+            ))}
+          </div>
+        }
+      />
+    </StudyFrame>
   );
 };
 
-/* ==================== 3) 4쌍 짝맞추기 ==================== */
-const SpeedMatchMode: React.FC<{
-  session: ActiveDeckSession;
-  poolWords: WordEntry[];
-  state: VocaState;
-  onSwitchMode?: (mode: StudyMode) => void;
-  onRateWord: (wordId: string, rating: FsrsRating) => void;
-  onClose: () => void;
-}> = ({ session, poolWords, state, onSwitchMode, onRateWord, onClose }) => {
+/* ==================== 3) 짝맞추기 ==================== */
+type Side = 'word' | 'meaning';
+
+const MatchMode: React.FC<ModeProps> = ({
+  session,
+  poolWords,
+  state,
+  onSwitchMode,
+  onRateWord,
+  onClose,
+}) => {
   const [runSeed, setRunSeed] = useState(newSeed);
-  const rounds = useMemo(() => {
-    const out: WordEntry[][] = [];
-    const picked = shuffleDeterministic(poolWords, runSeed).slice(0, 20);
-    for (let i = 0; i < picked.length; i += 4) {
-      const slice = picked.slice(i, i + 4);
-      if (slice.length >= 2) out.push(slice);
-    }
-    return out;
-  }, [poolWords, runSeed]);
+  const rounds = useMemo(() => buildMatchRounds(poolWords, runSeed), [poolWords, runSeed]);
+  const total = rounds.reduce((n, r) => n + r.length, 0);
 
   const [rIdx, setRIdx] = useState(0);
-  const [leftSel, setLeftSel] = useState<string | null>(null);
+  const [picked, setPicked] = useState<{ side: Side; id: string } | null>(null);
   const [matched, setMatched] = useState<string[]>([]);
-  const [errPair, setErrPair] = useState<[string, string] | null>(null);
+  const [wrong, setWrong] = useState<{ word: string; meaning: string } | null>(null);
   const [mistakes, setMistakes] = useState(0);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [startedAt, setStartedAt] = useState(() => Date.now());
@@ -721,25 +660,26 @@ const SpeedMatchMode: React.FC<{
   const curRound = rounds[rIdx] ?? [];
 
   useEffect(() => {
-    if (done) return;
-    const t = window.setInterval(() => setElapsedMs(Date.now() - startedAt), 100);
+    if (done) return undefined;
+    const t = window.setInterval(() => setElapsedMs(Date.now() - startedAt), 200);
     return () => window.clearInterval(t);
   }, [done, startedAt]);
 
-  const rightList = useMemo(
-    () => shuffleDeterministic(curRound, `${runSeed}-m-${rIdx}`),
-    [curRound, runSeed, rIdx],
+  const meanings = useMemo(
+    () => shuffleDeterministic(rounds[rIdx] ?? [], `${runSeed}-m-${rIdx}`),
+    [rounds, runSeed, rIdx],
   );
 
   if (done) {
     return (
-      <EditorialDone
+      <StudyDone
         session={session}
-        headline="짝맞추기 완료"
-        aLabel="걸린 시간"
-        aVal={`${(elapsedMs / 1000).toFixed(1)}초`}
-        bLabel="실수"
-        bVal={`${mistakes}`}
+        headline={total ? '짝을 다 맞췄어요' : '짝맞추기를 하려면 단어가 더 필요해요'}
+        stats={[
+          { label: '걸린 시간', value: `${(elapsedMs / 1000).toFixed(1)}초` },
+          { label: '틀린 횟수', value: `${mistakes}번`, tone: 'accent' },
+        ]}
+        retryLabel="새 짝으로 다시"
         onSwitchMode={onSwitchMode}
         onRetry={() => {
           setRunSeed(newSeed());
@@ -747,6 +687,7 @@ const SpeedMatchMode: React.FC<{
           setElapsedMs(0);
           setRIdx(0);
           setMatched([]);
+          setPicked(null);
           setMistakes(0);
         }}
         onClose={onClose}
@@ -754,163 +695,87 @@ const SpeedMatchMode: React.FC<{
     );
   }
 
-  const handleRightTap = (id: string) => {
-    if (!leftSel || matched.includes(id)) return;
-    if (leftSel === id) {
-      const next = [...matched, id];
+  const tap = (side: Side, w: WordEntry) => {
+    if (wrong || matched.includes(w.id)) return;
+    if (side === 'word') {
+      speakWord(w.word, { accent: state.settings.accent, rate: state.settings.speechRate });
+    }
+    // 아직 하나도 안 골랐거나 같은 쪽을 다시 고른 경우
+    if (!picked || picked.side === side) {
+      setPicked({ side, id: w.id });
+      return;
+    }
+    const wordId = side === 'word' ? w.id : picked.id;
+    const meaningId = side === 'meaning' ? w.id : picked.id;
+    setPicked(null);
+    if (wordId === meaningId) {
+      const next = [...matched, wordId];
       setMatched(next);
-      setLeftSel(null);
-      onRateWord(id, 'good');
+      onRateWord(wordId, 'good');
       if (next.length === curRound.length) {
         window.setTimeout(() => {
           setMatched([]);
-          setLeftSel(null);
           setRIdx((r) => r + 1);
-        }, 300);
+        }, 350);
       }
     } else {
       setMistakes((m) => m + 1);
-      setErrPair([leftSel, id]);
-      onRateWord(leftSel, 'again');
-      window.setTimeout(() => {
-        setErrPair(null);
-        setLeftSel(null);
-      }, 340);
+      setWrong({ word: wordId, meaning: meaningId });
+      onRateWord(wordId, 'again');
+      window.setTimeout(() => setWrong(null), 420);
     }
   };
 
+  const tile = (side: Side, w: WordEntry) => {
+    const isDone = matched.includes(w.id);
+    const isPicked = picked?.side === side && picked.id === w.id;
+    const isWrong = wrong?.[side] === w.id;
+    return (
+      <button
+        key={w.id}
+        type="button"
+        disabled={isDone}
+        aria-pressed={isPicked}
+        onClick={() => tap(side, w)}
+        className={`flex min-h-[5.25rem] w-full items-center rounded-2xl border px-3.5 py-2.5 text-left transition-colors ${
+          isDone
+            ? 'border-transparent bg-green-soft text-green opacity-55'
+            : isWrong
+              ? 'animate-shake border-accent bg-accent-soft text-accent'
+              : isPicked
+                ? 'border-primary bg-primary text-on-primary'
+                : 'border-line bg-card text-ink active:bg-subtle'
+        }`}
+      >
+        {side === 'word' ? (
+          <span className="headword text-[1.25rem]">{w.word}</span>
+        ) : (
+          <span className="line-clamp-3 text-[0.9375rem] leading-snug font-semibold">
+            {cleanOptionMeaning(w.meaning, w.word)}
+          </span>
+        )}
+      </button>
+    );
+  };
+
   return (
-    <div className="fixed inset-0 z-50 mx-auto flex max-w-[440px] flex-col border-x border-[var(--line)] bg-[var(--paper)] text-[var(--ink)]">
+    <StudyFrame>
       <StudyHeader
         session={session}
-        rightText={`${(elapsedMs / 1000).toFixed(1)}초 · ${rIdx + 1}/${rounds.length}라운드`}
+        rightText={`${Math.floor(elapsedMs / 1000)}초`}
+        progress={(rounds.slice(0, rIdx).reduce((n, r) => n + r.length, 0) + matched.length) / total}
         onSwitchMode={onSwitchMode}
         onClose={onClose}
       />
-
-      <div className="my-auto grid grid-cols-2 gap-3 px-5 py-6">
-        <div className="space-y-2.5">
-          {curRound.map((w) => {
-            const isDone = matched.includes(w.id);
-            const isSel = leftSel === w.id;
-            const isErr = errPair?.[0] === w.id;
-            return (
-              <button
-                key={w.id}
-                type="button"
-                disabled={isDone}
-                onClick={() => {
-                  setLeftSel(w.id);
-                  speakWord(w.word, { accent: state.settings.accent, rate: state.settings.speechRate });
-                }}
-                style={{
-                  backgroundColor: isDone
-                    ? 'var(--olive-soft)'
-                    : isErr
-                      ? 'var(--accent-soft)'
-                      : isSel
-                        ? 'var(--ink)'
-                        : 'var(--card)',
-                  color: isDone
-                    ? 'var(--olive)'
-                    : isErr
-                      ? 'var(--accent)'
-                      : isSel
-                        ? 'var(--paper)'
-                        : 'var(--ink)',
-                  borderColor: isSel ? 'var(--ink)' : 'var(--line-strong)',
-                }}
-                className={`flex min-h-[76px] w-full flex-col items-start justify-center border px-3.5 py-2 text-left transition-colors ${
-                  isDone ? 'opacity-40' : ''
-                } ${isErr ? 'animate-shake' : ''}`}
-              >
-                <span className="font-editorial text-[19px] font-semibold leading-tight">
-                  {w.word}
-                </span>
-                <span className="font-mono-num mt-0.5 text-[10px] opacity-65">{w.pos}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="space-y-2.5">
-          {rightList.map((w) => {
-            const isDone = matched.includes(w.id);
-            const isErr = errPair?.[1] === w.id;
-            return (
-              <button
-                key={w.id}
-                type="button"
-                disabled={isDone}
-                onClick={() => handleRightTap(w.id)}
-                style={{
-                  backgroundColor: isDone
-                    ? 'var(--olive-soft)'
-                    : isErr
-                      ? 'var(--accent-soft)'
-                      : 'var(--card)',
-                  color: isDone ? 'var(--olive)' : isErr ? 'var(--accent)' : 'var(--ink)',
-                  borderColor: 'var(--line-strong)',
-                }}
-                className={`flex min-h-[76px] w-full items-center justify-center border px-3 py-2 text-center text-[13.5px] font-semibold leading-snug transition-colors ${
-                  isDone ? 'opacity-40' : ''
-                } ${isErr ? 'animate-shake' : ''}`}
-              >
-                {cleanOptionMeaning(w.meaning)}
-              </button>
-            );
-          })}
+      <div className="flex flex-1 flex-col justify-center overflow-y-auto px-4 py-6">
+        <p className="mb-4 px-1 text-[0.9375rem] font-semibold text-muted">
+          뜻이 맞는 것끼리 눌러 주세요 <span className="text-soft">{rIdx + 1}/{rounds.length}판</span>
+        </p>
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="space-y-2.5">{curRound.map((w) => tile('word', w))}</div>
+          <div className="space-y-2.5">{meanings.map((w) => tile('meaning', w))}</div>
         </div>
       </div>
-    </div>
+    </StudyFrame>
   );
 };
-
-const EditorialDone: React.FC<{
-  session: ActiveDeckSession;
-  headline: string;
-  aLabel: string;
-  aVal: string;
-  bLabel: string;
-  bVal: string;
-  onSwitchMode?: (mode: StudyMode) => void;
-  onRetry: () => void;
-  onClose: () => void;
-}> = ({ session, headline, aLabel, aVal, bLabel, bVal, onSwitchMode, onRetry, onClose }) => (
-  <div className="fixed inset-0 z-50 mx-auto flex max-w-[440px] flex-col border-x border-[var(--line)] bg-[var(--paper)] text-[var(--ink)]">
-    <StudyHeader session={session} rightText="완료" onSwitchMode={onSwitchMode} onClose={onClose} />
-    <div className="flex flex-1 flex-col items-start justify-center px-7">
-      <span className="text-[11.5px] font-semibold tracking-[0.08em] text-[var(--accent)]">
-        학습 완료
-      </span>
-      <h2 className="font-editorial mt-2 text-[36px] font-semibold text-[var(--ink)]">{headline}</h2>
-      <p className="mt-1 text-[13px] text-[var(--muted)]">{session.title}</p>
-      <div className="mt-8 grid w-full grid-cols-2 border-y border-[var(--line-strong)] py-4">
-        <div>
-          <div className="font-mono-num text-[26px] font-semibold text-[var(--ink)]">{aVal}</div>
-          <div className="text-[11.5px] text-[var(--muted)]">{aLabel}</div>
-        </div>
-        <div className="border-l border-[var(--line)] pl-5">
-          <div className="font-mono-num text-[26px] font-semibold text-[var(--accent)]">{bVal}</div>
-          <div className="text-[11.5px] text-[var(--muted)]">{bLabel}</div>
-        </div>
-      </div>
-      <div className="mt-8 flex w-full gap-3">
-        <button
-          type="button"
-          onClick={onRetry}
-          className="archival-btn inline-flex flex-1 items-center justify-center gap-1.5 bg-[var(--card)] py-3 text-[13.5px] font-bold text-[var(--ink)]"
-        >
-          <RotateCcw className="h-3.5 w-3.5" /> 다시 풀기
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          className="archival-btn flex-1 bg-[var(--ink)] py-3 text-[13.5px] font-bold text-[var(--paper)]"
-        >
-          목차로
-        </button>
-      </div>
-    </div>
-  </div>
-);

@@ -53,28 +53,19 @@ export function parseWordNotes(notes: string): NoteItem[] {
   });
 }
 
-interface WordNotesProps {
-  notes: string;
-  compact?: boolean;
-}
-
-export const WordNotes: React.FC<WordNotesProps> = ({ notes, compact = false }) => {
+/** 파생어·연어·동의어 같은 교재 메모 */
+export const WordNotes: React.FC<{ notes: string }> = ({ notes }) => {
   const items = parseWordNotes(notes);
   if (items.length === 0) return null;
 
   return (
-    <dl className={compact ? 'space-y-1' : 'space-y-1.5'}>
+    <dl className="space-y-1.5">
       {items.map((item, idx) => (
-        <div
-          key={`${item.label}-${idx}`}
-          className={`flex items-baseline gap-2.5 ${
-            compact ? 'text-[12px] leading-snug' : 'text-[12.5px] leading-relaxed'
-          }`}
-        >
-          <dt className="min-w-[2.1rem] shrink-0 text-[11px] font-bold tracking-tight text-[var(--muted)]">
+        <div key={`${item.label}-${idx}`} className="flex items-baseline gap-2.5 text-sm leading-normal">
+          <dt className="shrink-0 rounded-md bg-subtle px-1.5 py-px text-xs font-bold text-soft">
             {item.label}
           </dt>
-          <dd className="min-w-0 flex-1 font-medium text-[var(--ink-soft)]">{item.value}</dd>
+          <dd className="min-w-0 flex-1 font-medium text-soft">{item.value}</dd>
         </div>
       ))}
     </dl>

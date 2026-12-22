@@ -1,17 +1,27 @@
 import React, { useMemo, useState } from 'react';
-import { isLearned } from '../lib/fsrs';
 import { Check, Star, Volume2, X } from 'lucide-react';
-import { StudyHeader } from './StudyHeader';
-import { WordNotes } from './WordNotes';
-import { FreqBadge } from './OtherMeanings';
+import { isLearned } from '../lib/fsrs';
+import { posLabel } from '../lib/pos';
 import { speakWord } from '../lib/tts';
 import type {
   ActiveDeckSession,
+  MaskMode,
   StudyMode,
+  VocaSettings,
   VocaState,
   WordEntry,
   WordProgress,
 } from '../types/voca';
+import { FreqLabel, OtherMeanings } from './OtherMeanings';
+import { StudyHeader } from './StudyHeader';
+import { WordNotes } from './WordNotes';
+import { Button, Chip, IconButton, Segmented, StudyFrame } from './ui';
+
+export const MASK_OPTIONS = [
+  ['none', '다 보기'],
+  ['meaning', '뜻 가리기'],
+  ['word', '단어 가리기'],
+] as const;
 
 interface HideMaskListProps {
   session: ActiveDeckSession;
@@ -20,10 +30,9 @@ interface HideMaskListProps {
   onSwitchMode: (mode: StudyMode, filteredIds?: string[]) => void;
   onSetStatus: (wordId: string, status: WordProgress['status']) => void;
   onToggleStar: (wordId: string) => void;
+  onUpdateSettings: (patch: Partial<VocaSettings>) => void;
   onClose: () => void;
 }
-
-type MaskMode = 'none' | 'meaning' | 'word';
 
 export const HideMaskList: React.FC<HideMaskListProps> = ({
   session,
@@ -32,9 +41,10 @@ export const HideMaskList: React.FC<HideMaskListProps> = ({
   onSwitchMode,
   onSetStatus,
   onToggleStar,
+  onUpdateSettings,
   onClose,
 }) => {
-  const [maskMode, setMaskMode] = useState<MaskMode>('none');
+  const maskMode: MaskMode = state.settings.cardMask;
   const [onlyUnmemorized, setOnlyUnmemorized] = useState(false);
   const [peekIds, setPeekIds] = useState<Record<string, boolean>>({});
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -43,224 +53,198 @@ export const HideMaskList: React.FC<HideMaskListProps> = ({
     () => session.wordIds.map((id) => wordsMap[id]).filter((w): w is WordEntry => Boolean(w)),
     [session.wordIds, wordsMap],
   );
-
-  const visibleWords = useMemo(() => {
-    if (!onlyUnmemorized) return words;
-    return words.filter((w) => !isLearned(state.progress[w.id]));
-  }, [words, onlyUnmemorized, state.progress]);
-
-  const unmemorizedCount = useMemo(
-    () => words.filter((w) => !isLearned(state.progress[w.id])).length,
+  const unmemorized = useMemo(
+    () => words.filter((w) => !isLearned(state.progress[w.id])),
     [words, state.progress],
   );
+  const visibleWords = onlyUnmemorized ? unmemorized : words;
+
+  const say = (text: string) =>
+    speakWord(text, { accent: state.settings.accent, rate: state.settings.speechRate });
 
   return (
-    <div className="fixed inset-0 z-50 mx-auto flex max-w-[440px] flex-col border-x border-[var(--line)] bg-[var(--paper)] text-[var(--ink)]">
+    <StudyFrame>
       <StudyHeader
         session={session}
-        rightText={`${visibleWords.length}단어`}
+        rightText={`${visibleWords.length}개`}
         onSwitchMode={(m) => onSwitchMode(m)}
         onClose={onClose}
       />
 
-      {/* 초심플 1줄 가림막 컨트롤 바 */}
-      <div className="flex items-center justify-between border-b border-[var(--line)] bg-[var(--subtle)]/55 px-4 py-2 text-[12px]">
-        <div className="flex items-center gap-3">
-          {(
-            [
-              ['none', '전체'],
-              ['meaning', '뜻 가림'],
-              ['word', '단어 가림'],
-            ] as const
-          ).map(([k, lbl]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => {
-                setMaskMode(k);
-                setPeekIds({});
-              }}
-              className={`font-bold transition-colors ${
-                maskMode === k
-                  ? 'text-[var(--accent)] underline underline-offset-4'
-                  : 'text-[var(--muted)]'
-              }`}
-            >
-              {lbl}
-            </button>
-          ))}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setOnlyUnmemorized((v) => !v)}
-          className={`font-mono-num text-[11.5px] font-semibold ${
-            onlyUnmemorized ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-          }`}
-        >
-          미암기 {unmemorizedCount}단어
-        </button>
+      <div className="shrink-0 space-y-2.5 border-b border-line px-4 pt-3 pb-3">
+        <Segmented
+          label="가리기"
+          options={MASK_OPTIONS}
+          value={maskMode}
+          onChange={(m) => {
+            onUpdateSettings({ cardMask: m });
+            setPeekIds({});
+          }}
+        />
+        <Chip active={onlyUnmemorized} onClick={() => setOnlyUnmemorized((v) => !v)}>
+          못 외운 단어만 {unmemorized.length}
+        </Chip>
       </div>
 
-      {/* 1px 헤어라인 단어 색인 리스트 */}
-      <div className="flex-1 divide-y divide-[var(--line)] overflow-y-auto pb-12">
-        {visibleWords.map((w, idx) => {
-          const prog = state.progress[w.id];
-          const isMastered = isLearned(prog);
-          const isUnknown = prog?.status === 'unknown';
-          const isStarred = Boolean(prog?.starred);
-          const peeked = Boolean(peekIds[w.id]);
-          const expanded = expandedId === w.id;
-
-          const hideWord = maskMode === 'word' && !peeked;
-          const hideMeaning = maskMode === 'meaning' && !peeked;
-
-          return (
-            <div
-              key={w.id}
-              className="px-5 py-3.5 transition-colors"
-              style={{
-                backgroundColor: isMastered
-                  ? 'var(--olive-soft)'
-                  : isUnknown
-                    ? 'var(--accent-soft)'
-                    : 'transparent',
-              }}
-            >
-              <div className="flex items-start justify-between gap-3">
-                {/* 단어 + 뜻 */}
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline gap-2">
-                    <span className="font-mono-num text-[10.5px] text-[var(--muted)]">
-                      {String(idx + 1).padStart(2, '0')}
-                    </span>
+      <div className="flex-1 overflow-y-auto overscroll-contain px-3 pt-3 pb-[max(2rem,env(safe-area-inset-bottom))]">
+        {visibleWords.length > 0 ? (
+          <ul className="divide-y divide-line overflow-hidden rounded-[20px] border border-line bg-card">
+            {visibleWords.map((w) => {
+              const prog = state.progress[w.id];
+              const learned = isLearned(prog);
+              const unknown = prog?.status === 'unknown';
+              const peeked = Boolean(peekIds[w.id]);
+              const covered = maskMode !== 'none' && !peeked;
+              const expanded = expandedId === w.id && !covered;
+              return (
+                <li
+                  key={w.id}
+                  className="lazy-row relative"
+                  style={{
+                    boxShadow: learned
+                      ? 'inset 4px 0 0 var(--green)'
+                      : unknown
+                        ? 'inset 4px 0 0 var(--accent)'
+                        : undefined,
+                  }}
+                >
+                  <div className="flex items-center gap-0.5 pr-1">
                     <button
                       type="button"
-                      onClick={() =>
-                        maskMode === 'word'
-                          ? setPeekIds((p) => ({ ...p, [w.id]: !p[w.id] }))
-                          : setExpandedId(expanded ? null : w.id)
-                      }
-                      className={`voca-mask font-editorial text-left text-[21px] font-semibold leading-none tracking-[-0.01em] text-[var(--ink)] ${
-                        hideWord ? 'voca-mask-hidden px-1' : ''
-                      }`}
-                    >
-                      {w.word}
-                    </button>
-                    <span className="font-mono-num text-[10.5px] text-[var(--muted)]">{w.pos}</span>
-                    {w.freq >= 2 && <FreqBadge freq={w.freq} className="text-[10px]" />}
-                  </div>
-
-                  <div className="mt-1.5 flex items-baseline gap-2 pl-5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        maskMode === 'meaning'
-                          ? setPeekIds((p) => ({ ...p, [w.id]: !p[w.id] }))
-                          : setExpandedId(expanded ? null : w.id)
-                      }
-                      className={`voca-mask text-left text-[13.5px] font-semibold text-[var(--ink-soft)] ${
-                        hideMeaning ? 'voca-mask-hidden min-w-[104px] px-1' : ''
-                      }`}
-                    >
-                      {w.meaning}
-                    </button>
-                  </div>
-                </div>
-
-                {/* 미니멀 아이콘 액션 (배경 박스 없이 깔끔하게) */}
-                <div className="flex shrink-0 items-center gap-2 pt-0.5">
-                  <button
-                    type="button"
-                    aria-label={`${w.word} 발음 듣기`}
-                    onClick={() =>
-                      speakWord(w.word, {
-                        accent: state.settings.accent,
-                        rate: state.settings.speechRate,
-                      })
-                    }
-                    className="p-1 text-[var(--muted)] hover:text-[var(--ink)]"
-                  >
-                    <Volume2 className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="암기 완료"
-                    onClick={() => onSetStatus(w.id, isMastered ? 'learning' : 'mastered')}
-                    className="p-1 transition-colors"
-                    style={{ color: isMastered ? 'var(--olive)' : 'var(--muted)' }}
-                  >
-                    <Check className="h-4 w-4 stroke-[2.2]" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="모름 표시"
-                    onClick={() => onSetStatus(w.id, isUnknown ? 'learning' : 'unknown')}
-                    className="p-1 transition-colors"
-                    style={{ color: isUnknown ? 'var(--accent)' : 'var(--muted)' }}
-                  >
-                    <X className="h-4 w-4 stroke-[2.2]" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="별표"
-                    onClick={() => onToggleStar(w.id)}
-                    className="p-1 transition-colors"
-                    style={{ color: isStarred ? 'var(--amber)' : 'var(--muted)' }}
-                  >
-                    <Star className={`h-3.5 w-3.5 ${isStarred ? 'fill-current' : ''}`} />
-                  </button>
-                </div>
-              </div>
-
-              {/* 단어 탭 시 펼쳐지는 아카이브 상세 (IPA · 연어 · 예문) */}
-              {expanded && (
-                <div className="animate-fade-up mt-3 ml-5 space-y-1.5 border-l-2 border-[var(--line-strong)] pl-3 text-[12.5px]">
-                  {(w.ipaUs || w.ipaUk) && (
-                    <p className="font-mono-num text-[11px] text-[var(--muted)]">
-                      {w.ipaUs} {w.ipaUk ? `/ UK ${w.ipaUk}` : ''}
-                    </p>
-                  )}
-                  {w.notes && <WordNotes notes={w.notes} compact />}
-                  {w.example && (
-                    <div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          speakWord(w.example, {
-                            accent: state.settings.accent,
-                            rate: state.settings.speechRate,
-                          })
+                      aria-expanded={expanded}
+                      onClick={() => {
+                        // 가린 상태에서는: 한 번 누르면 답, 한 번 더 누르면 자세히, 또 누르면 다시 가림
+                        if (covered) {
+                          setPeekIds((p) => ({ ...p, [w.id]: true }));
+                        } else if (!expanded) {
+                          setExpandedId(w.id);
+                        } else {
+                          setExpandedId(null);
+                          setPeekIds((p) => ({ ...p, [w.id]: false }));
                         }
-                        className="font-editorial block text-left text-[14.5px] italic text-[var(--ink)] hover:text-[var(--accent)] focus:outline-none focus-visible:underline"
+                      }}
+                      className="min-h-[4.75rem] min-w-0 flex-1 py-3 pr-1 pl-4 text-left active:bg-subtle"
+                    >
+                      <span
+                        aria-hidden={covered && maskMode === 'word'}
+                        className={`headword inline-block text-[1.3125rem] ${
+                          covered && maskMode === 'word' ? 'sheet-strip px-1.5' : ''
+                        }`}
                       >
-                        “{w.example}”
-                      </button>
-                      {w.exampleKo && (
-                        <p className="mt-0.5 text-[12px] text-[var(--muted)]">{w.exampleKo}</p>
-                      )}
+                        {w.word}
+                      </span>
+                      <span className="mt-1 block text-[0.9375rem] leading-snug font-medium text-soft">
+                        <span
+                          aria-hidden={covered && maskMode === 'meaning'}
+                          className={covered && maskMode === 'meaning' ? 'sheet-strip px-1.5' : ''}
+                        >
+                          {w.meaning}
+                        </span>
+                      </span>
+                    </button>
+                    <IconButton label={`${w.word} 발음 듣기`} onClick={() => say(w.word)} className="text-muted">
+                      <Volume2 className="h-5 w-5" />
+                    </IconButton>
+                    <IconButton
+                      label="모르는 단어로 표시"
+                      aria-pressed={unknown}
+                      onClick={() => onSetStatus(w.id, unknown ? 'learning' : 'unknown')}
+                      className={unknown ? 'bg-accent-soft text-accent' : 'text-muted'}
+                    >
+                      <X className="h-5 w-5" strokeWidth={2.4} />
+                    </IconButton>
+                    <IconButton
+                      label="외운 단어로 표시"
+                      aria-pressed={learned}
+                      onClick={() => onSetStatus(w.id, learned ? 'learning' : 'mastered')}
+                      className={learned ? 'bg-green-soft text-green' : 'text-muted'}
+                    >
+                      <Check className="h-5 w-5" strokeWidth={2.4} />
+                    </IconButton>
+                  </div>
+
+                  {expanded && (
+                    <div className="animate-fade-in space-y-3 px-4 pt-0.5 pb-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="text-[0.8125rem] text-muted">
+                          <span className="font-semibold text-soft">{posLabel(w.pos, { detail: true })}</span>
+                          {w.ipaUs && <span className="ml-2">{w.ipaUs}</span>}
+                          <FreqLabel freq={w.freq} className="ml-2" />
+                        </p>
+                        <StarButton
+                          starred={Boolean(prog?.starred)}
+                          onClick={() => onToggleStar(w.id)}
+                        />
+                      </div>
+                      {w.notes && <WordNotes notes={w.notes} />}
+                      <Example word={w} onSpeak={say} />
+                      <OtherMeanings word={w} />
                     </div>
                   )}
-                </div>
-              )}
-            </div>
-          );
-        })}
-
-        {visibleWords.length === 0 && (
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
           <div className="px-6 py-20 text-center">
-            <p className="font-editorial text-[22px] text-[var(--ink)]">All memorized.</p>
-            <p className="mt-1 text-[13px] text-[var(--muted)]">이 절의 모든 단어를 외웠습니다.</p>
-            <button
-              type="button"
-              onClick={() => setOnlyUnmemorized(false)}
-              className="mt-4 text-[13px] font-bold text-[var(--accent)] underline underline-offset-4"
-            >
-              전체 목록 보기
-            </button>
+            <p className="text-xl font-extrabold">
+              {words.length ? '모두 외웠어요' : '보여 줄 단어가 없어요'}
+            </p>
+            {words.length > 0 && (
+              <>
+                <p className="mt-1.5 text-[0.9375rem] text-soft">이 단어장에 남은 단어가 없어요.</p>
+                <Button tone="plain" className="mt-6" onClick={() => setOnlyUnmemorized(false)}>
+                  전체 목록 보기
+                </Button>
+              </>
+            )}
           </div>
         )}
       </div>
-    </div>
+    </StudyFrame>
+  );
+};
+
+export const StarButton: React.FC<{ starred: boolean; onClick: () => void }> = ({
+  starred,
+  onClick,
+}) => (
+  <IconButton
+    label={starred ? '별표 지우기' : '별표하기'}
+    aria-pressed={starred}
+    onClick={(e) => {
+      e.stopPropagation();
+      onClick();
+    }}
+    className={starred ? 'text-amber' : 'text-muted'}
+  >
+    <Star className={`h-5 w-5 ${starred ? 'fill-current' : ''}`} />
+  </IconButton>
+);
+
+/** 예문 (누르면 읽어 줌) + 해석 */
+export const Example: React.FC<{ word: WordEntry; onSpeak: (text: string) => void }> = ({
+  word,
+  onSpeak,
+}) => {
+  if (!word.example) return null;
+  return (
+    <button
+      type="button"
+      aria-label={`예문 듣기: ${word.example}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSpeak(word.example);
+      }}
+      className="block w-full rounded-xl bg-subtle px-3.5 py-3 text-left"
+    >
+      <span className="block text-[0.9375rem] leading-normal font-medium text-ink">
+        {word.example}
+        <Volume2 className="ml-1.5 inline h-4 w-4 align-[-0.15em] text-muted" />
+      </span>
+      {word.exampleKo && (
+        <span className="mt-1 block text-[0.8125rem] leading-normal text-muted">{word.exampleKo}</span>
+      )}
+    </button>
   );
 };
