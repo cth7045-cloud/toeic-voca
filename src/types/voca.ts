@@ -98,7 +98,7 @@ export interface WordProgress {
   lapses: number;
   dueAt: number;
   lastReviewedAt: number | null;
-  /** 마지막으로 누른 평가 (모름/애매/외웠음). 진도 계산에 쓴다. */
+  /** 마지막 평가. 퀴즈에서 맞히면 good, 틀리면 again (hard는 예전 기록에만 있다). 진도 계산에 쓴다. */
   lastRating?: FsrsRating;
 }
 

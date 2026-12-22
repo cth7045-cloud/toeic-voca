@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """앱 아이콘을 그린다 (결과: public/icons/).
 
-모양: 단어장 위에 빨간 암기 시트를 반쯤 덮은 모습. 시트 아래 글자는 희미하게 비친다.
+모양: 단어장 위에 아이보리 덮개를 반쯤 덮은 모습. 덮개 아래 글자는 희미하게 비친다.
 준비: pip install pillow fonttools brotli / 실행: python scripts/make_icons.py
 """
 import io
@@ -13,12 +13,12 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'public', 'icons')
-PAPER = (250, 250, 247, 255)
-INK = (25, 32, 29, 255)
-SHEET = (196, 53, 30, 255)
-UNDER = (150, 34, 18, 255)
-RULE = (214, 218, 211, 255)
-RULE_UNDER = (180, 45, 24, 255)
+PAPER = (25, 32, 29, 255)
+INK = (255, 255, 255, 255)
+SHEET = (248, 239, 217, 255)
+UNDER = (214, 198, 158, 255)
+RULE = (70, 82, 76, 255)
+RULE_UNDER = (232, 219, 186, 255)
 S = 2048  # 크게 그린 뒤 줄여서 가장자리를 매끄럽게
 
 
@@ -49,20 +49,20 @@ def layer(bg, rule, ink, scale: float) -> Image.Image:
 def art(scale: float, hole=(0.326, -0.339)) -> Image.Image:
     paper = layer(PAPER, RULE, INK, scale)
     under = layer(SHEET, RULE_UNDER, UNDER, scale)
-    # 살짝 기울어진 시트의 왼쪽 가장자리
+    # 살짝 기울어진 덮개의 왼쪽 가장자리
     mask = Image.new('L', (S, S), 0)
     d = ImageDraw.Draw(mask)
     top, bottom = S * 0.56, S * 0.46
     d.polygon([(top, 0), (S, 0), (S, S), (bottom, S)], fill=255)
-    # 시트에 뚫린 구멍
+    # 덮개에 뚫린 구멍
     r = S * 0.042 * scale
     cx, cy = S * (0.5 + hole[0]), S * (0.5 + hole[1])
     d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=0)
     out = paper.copy()
     out.paste(under, (0, 0), mask)
-    # 시트 가장자리에 얇은 그늘
+    # 덮개 가장자리에 얇은 그늘
     edge = ImageChops.subtract(ImageChops.offset(mask, -int(S * 0.012), 0), mask)
-    shade = Image.new('RGBA', (S, S), (25, 32, 29, 34))
+    shade = Image.new('RGBA', (S, S), (0, 0, 0, 110))
     out.paste(Image.alpha_composite(out, shade), (0, 0), edge)
     return out
 

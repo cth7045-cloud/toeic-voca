@@ -41,7 +41,7 @@ function defaultState(): VocaState {
       blinkReadExample: false,
       blinkDirection: 'en-ko',
       autoAdvance: false,
-      cardMask: 'none',
+      cardMask: 'meaning',
     },
     selectedSectionId: 'foundation',
     selectedVolumeCode: 'V01',
@@ -114,7 +114,7 @@ export function useVocaStore() {
     document.documentElement.classList.toggle('dark', state.settings.darkMode);
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute('content', state.settings.darkMode ? '#0F1311' : '#F3F4F1');
+      meta.setAttribute('content', state.settings.darkMode ? '#0F1311' : '#EDEFEC');
     }
   }, [state.settings.darkMode]);
 
@@ -199,6 +199,15 @@ export function useVocaStore() {
     });
   }, []);
 
+  /** 카드에서 뜻까지 본 단어. '오늘 공부한 단어'와 연속 일수에만 세고, 외운 단어·복습 날짜는 바꾸지 않는다 */
+  const markSeen = useCallback((wordId: string) => {
+    setState((prev) => {
+      const t = todayStr();
+      if (prev.todayDate === t && prev.lastStudyDate === t && prev.todayWordIds?.includes(wordId)) return prev;
+      return { ...prev, ...bumpStreak(prev), ...bumpToday(prev, wordId) };
+    });
+  }, []);
+
   const toggleStar = useCallback((wordId: string) => {
     setState((prev) => {
       const now = Date.now();
@@ -239,6 +248,7 @@ export function useVocaStore() {
     updateSettings,
     selectVolume,
     rateWord,
+    markSeen,
     setQuickStatus,
     toggleStar,
     resetProgress,

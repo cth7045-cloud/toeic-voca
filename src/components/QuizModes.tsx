@@ -1,14 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Check, Lightbulb, Volume2, X } from 'lucide-react';
+import { isLearned, needsQuiz } from '../lib/fsrs';
 import { posLabel } from '../lib/pos';
 import {
   buildMatchRounds,
   cleanOptionMeaning,
   newSeed,
   pickDistractors,
+  pickQuizWords,
+  quizOrder,
   shuffleDeterministic,
   shuffleRandom,
 } from '../lib/quiz';
+import { REVIEW_ID } from '../lib/sessions';
 import { speakWord, stopSpeaking } from '../lib/tts';
 import type {
   ActiveDeckSession,
@@ -16,6 +20,7 @@ import type {
   StudyMode,
   VocaState,
   WordEntry,
+  WordProgress,
 } from '../types/voca';
 import { StudyDone } from './StudyDone';
 import { StudyHeader } from './StudyHeader';
@@ -24,6 +29,7 @@ import { Button, IconButton, Segmented, StudyFrame } from './ui';
 
 const QUIZ_SIZE = 20;
 const CLOZE_SIZE = 15;
+const MATCH_SIZE = 20;
 
 interface QuizModesProps {
   session: ActiveDeckSession;
@@ -42,6 +48,12 @@ interface ModeProps {
   onSwitchMode?: (mode: StudyMode) => void;
   onRateWord: (wordId: string, rating: FsrsRating) => void;
   onClose: () => void;
+  /** 새로 한 판을 시작할 때: 지난 판에 틀린 단어도 다시 맞히면 외운 것으로 센다 */
+  onNewRun: () => void;
+  /** 이 단어장에서 아직 퀴즈로 확인할 단어 수 */
+  remaining: number;
+  /** 끝난 화면에 보여 줄 '외운 단어 17/30' (복습에서는 '남은 복습') */
+  tally: { label: string; value: string; tone: 'green' | 'accent' };
 }
 
 /** 정답 처리 뒤 자동으로 다음 문제로 넘어가기 (설정에서 켰을 때만) */
@@ -114,7 +126,7 @@ export const QuizModes: React.FC<QuizModesProps> = ({
   const allWords = useMemo(() => Object.values(wordsMap), [wordsMap]);
 
   // 틀린 단어는 같은 세션 안에서 다시 출제되는데, 그때 맞혀도 '외움'으로 덮어쓰면
-  // '모르는 단어' 목록에서 사라진다. 이번 세션에서 한 번이라도 틀린 단어는 '모름' 기록을 유지한다.
+  // '모르는 단어' 목록에서 사라진다. 이번 판에서 한 번이라도 틀린 단어는 '모름' 기록을 유지한다.
   const missedRef = useRef<Set<string>>(new Set());
   const rateInSession = useCallback(
     (wordId: string, rating: FsrsRating) => {
@@ -129,7 +141,23 @@ export const QuizModes: React.FC<QuizModesProps> = ({
     [onRateWord],
   );
 
+  const onNewRun = useCallback(() => missedRef.current.clear(), []);
+
+  const now = Date.now();
+  const remaining = poolWords.filter((w) => needsQuiz(state.progress[w.id], now)).length;
+  const learned = poolWords.filter((w) => isLearned(state.progress[w.id])).length;
+
   const props: ModeProps = {
+    onNewRun,
+    remaining,
+    tally:
+      session.id === REVIEW_ID
+        ? { label: '남은 복습', value: `${remaining.toLocaleString()}개`, tone: remaining ? 'accent' : 'green' }
+        : {
+            label: '외운 단어',
+            value: `${learned.toLocaleString()}/${poolWords.length.toLocaleString()}`,
+            tone: 'green',
+          },
     session,
     poolWords,
     allWords,
@@ -221,11 +249,17 @@ const QuizLayout: React.FC<{
   </>
 );
 
-const Verdict: React.FC<{ ok: boolean; retryNote?: boolean }> = ({ ok, retryNote = true }) => (
-  <p role="status" className={`text-sm font-bold ${ok ? 'text-green' : 'text-accent'}`}>
-    {ok ? '맞았어요' : retryNote ? '아쉬워요. 끝에서 한 번 더 나와요' : '아쉬워요'}
-  </p>
-);
+/** 맞았는지와, 맞힌 단어를 언제 다시 물어볼지 */
+const Verdict: React.FC<{ ok: boolean; progress?: WordProgress }> = ({ ok, progress }) => {
+  const days = progress?.lastRating === 'good' ? progress.intervalDays : 0;
+  return (
+    <p role="status" className={`text-sm font-bold ${ok ? 'text-green' : 'text-accent'}`}>
+      {ok ? `맞았어요${days >= 1 ? `. ${days}일 뒤에 다시 물어볼게요` : ''}` : '아쉬워요. 끝에서 한 번 더 나와요'}
+    </p>
+  );
+};
+
+const DONE_NOTE = '맞힌 단어는 3일, 7일, 14일 뒤로 점점 멀리, 틀린 단어는 10분 뒤부터 복습에 다시 나와요.';
 
 /* ==================== 1) 4지선다 퀴즈 ==================== */
 type QuizType = 'en-ko' | 'ko-en' | 'audio';
@@ -243,11 +277,16 @@ const ChoiceMode: React.FC<ModeProps> = ({
   onSwitchMode,
   onRateWord,
   onClose,
+  onNewRun,
+  remaining,
+  tally,
 }) => {
   const [quizType, setQuizType] = useState<QuizType>('en-ko');
   const [runSeed, setRunSeed] = useState(newSeed);
-  const [queue, setQueue] = useState<WordEntry[]>(() => shuffleRandom(poolWords).slice(0, QUIZ_SIZE));
-  const base = Math.min(QUIZ_SIZE, poolWords.length);
+  const [queue, setQueue] = useState<WordEntry[]>(() =>
+    pickQuizWords(poolWords, state.progress, QUIZ_SIZE),
+  );
+  const [base, setBase] = useState(queue.length);
   const [idx, setIdx] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
   const [combo, setCombo] = useState(0);
@@ -288,26 +327,46 @@ const ChoiceMode: React.FC<ModeProps> = ({
   const pickRef = useRef<(i: number) => void>(() => {});
   useChoiceKeys(!finished, choices.list.length, answered, (i) => pickRef.current(i), goNextQuestion);
 
+  const startRun = (onlyNeeded: boolean) => {
+    const next = pickQuizWords(poolWords, state.progress, QUIZ_SIZE, onlyNeeded);
+    onNewRun();
+    setRunSeed(newSeed());
+    setQueue(next);
+    setBase(next.length);
+    setIdx(0);
+    setSelected(null);
+    setCombo(0);
+    setMaxCombo(0);
+    setFirstTryOk(0);
+  };
+
   if (finished) {
+    const isReview = session.id === REVIEW_ID;
     return (
       <StudyDone
         session={session}
-        headline="퀴즈를 다 풀었어요"
+        headline={
+          remaining > 0 ? '퀴즈를 다 풀었어요' : isReview ? '오늘 복습을 마쳤어요' : '모두 외웠어요'
+        }
+        note={DONE_NOTE}
         stats={[
-          { label: '한 번에 맞힌 문제', value: `${firstTryOk}/${base}`, tone: 'green' },
-          { label: '연속으로 맞힌 최고 기록', value: `${maxCombo}개` },
+          { label: '한 번에 맞힘', value: `${firstTryOk}/${base}` },
+          { label: '최고 연속', value: `${maxCombo}개` },
+          tally,
         ]}
-        retryLabel="새 문제로 다시"
+        primary={
+          remaining > 0
+            ? { label: `남은 ${remaining.toLocaleString()}개 이어서 풀기`, onClick: () => startRun(true) }
+            : undefined
+        }
+        secondary={
+          remaining > 0 && onSwitchMode
+            ? { label: '카드로 다시 보기', onClick: () => onSwitchMode('swipe') }
+            : undefined
+        }
+        retryLabel="한 번 더 풀기"
         onSwitchMode={onSwitchMode}
-        onRetry={() => {
-          setRunSeed(newSeed());
-          setQueue(shuffleRandom(poolWords).slice(0, QUIZ_SIZE));
-          setIdx(0);
-          setSelected(null);
-          setCombo(0);
-          setMaxCombo(0);
-          setFirstTryOk(0);
-        }}
+        onRetry={remaining > 0 ? undefined : () => startRun(false)}
         onClose={onClose}
       />
     );
@@ -378,7 +437,7 @@ const ChoiceMode: React.FC<ModeProps> = ({
               </div>
             ) : (
               <>
-                {answered && <Verdict ok={isOk} />}
+                {answered && <Verdict ok={isOk} progress={state.progress[cur.id]} />}
                 <div className="mt-1 flex items-center gap-1">
                   <h2 className={`headword ${cur.word.length > 13 ? 'text-[2rem]' : 'text-[2.625rem]'}`}>{cur.word}</h2>
                   <IconButton label={`${cur.word} 발음 듣기`} onClick={() => say(cur.word)} className="text-ink">
@@ -429,9 +488,10 @@ interface ClozeItem {
   after: string;
 }
 
-function buildClozeItems(words: WordEntry[], seed: string): ClozeItem[] {
+/** 받은 순서대로 예문에 빈칸을 낼 수 있는 단어를 골라, 문제 순서만 다시 섞는다 */
+function buildClozeItems(words: WordEntry[]): ClozeItem[] {
   const out: ClozeItem[] = [];
-  for (const w of shuffleDeterministic(words, seed)) {
+  for (const w of words) {
     if (!w.example || w.word.includes(' ') || w.word.length < 3) continue;
     const re = new RegExp(`\\b${w.word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
     const hit = re.exec(w.example);
@@ -443,7 +503,7 @@ function buildClozeItems(words: WordEntry[], seed: string): ClozeItem[] {
     });
     if (out.length >= CLOZE_SIZE) break;
   }
-  return out;
+  return shuffleRandom(out);
 }
 
 const ClozeMode: React.FC<ModeProps> = ({
@@ -454,9 +514,18 @@ const ClozeMode: React.FC<ModeProps> = ({
   onSwitchMode,
   onRateWord,
   onClose,
+  onNewRun,
+  tally,
 }) => {
   const [runSeed, setRunSeed] = useState(newSeed);
-  const items = useMemo(() => buildClozeItems(poolWords, runSeed), [poolWords, runSeed]);
+  // 푸는 동안 기록이 바뀌어도 문제는 그대로 두고, 새 판(runSeed)에서만 다시 고른다
+  const progressRef = useRef(state.progress);
+  progressRef.current = state.progress;
+  const items = useMemo(
+    () => buildClozeItems(quizOrder(poolWords, progressRef.current)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [poolWords, runSeed],
+  );
   const [queue, setQueue] = useState(items);
   useEffect(() => {
     setQueue(items);
@@ -522,13 +591,16 @@ const ClozeMode: React.FC<ModeProps> = ({
       <StudyDone
         session={session}
         headline="빈칸을 다 채웠어요"
+        note={DONE_NOTE}
         stats={[
-          { label: '한 번에 맞힌 문제', value: `${firstTryOk}/${base}`, tone: 'green' },
-          { label: '다시 푼 문제', value: `${queue.length - base}개`, tone: 'accent' },
+          { label: '한 번에 맞힘', value: `${firstTryOk}/${base}` },
+          { label: '다시 푼 문제', value: `${queue.length - base}개` },
+          tally,
         ]}
         retryLabel="새 문제로 다시"
         onSwitchMode={onSwitchMode}
         onRetry={() => {
+          onNewRun();
           setRunSeed(newSeed());
           setIdx(0);
           setSelected(null);
@@ -573,7 +645,7 @@ const ClozeMode: React.FC<ModeProps> = ({
         onNext={goNextQuestion}
         question={
           <>
-            {answered && <Verdict ok={isOk} />}
+            {answered && <Verdict ok={isOk} progress={state.progress[cur.entry.id]} />}
             <p className="mt-1 text-[1.375rem] leading-[1.6] font-medium">
               {cur.before}
               <span
@@ -639,9 +711,17 @@ const MatchMode: React.FC<ModeProps> = ({
   onSwitchMode,
   onRateWord,
   onClose,
+  onNewRun,
+  tally,
 }) => {
   const [runSeed, setRunSeed] = useState(newSeed);
-  const rounds = useMemo(() => buildMatchRounds(poolWords, runSeed), [poolWords, runSeed]);
+  const progressRef = useRef(state.progress);
+  progressRef.current = state.progress;
+  const rounds = useMemo(() => {
+    const ordered = quizOrder(poolWords, progressRef.current);
+    return buildMatchRounds([...shuffleRandom(ordered.slice(0, MATCH_SIZE)), ...ordered.slice(MATCH_SIZE)]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [poolWords, runSeed]);
   const total = rounds.reduce((n, r) => n + r.length, 0);
 
   const [rIdx, setRIdx] = useState(0);
@@ -671,13 +751,16 @@ const MatchMode: React.FC<ModeProps> = ({
       <StudyDone
         session={session}
         headline={total ? '짝을 다 맞췄어요' : '짝맞추기를 하려면 단어가 더 필요해요'}
+        note={total ? DONE_NOTE : undefined}
         stats={[
           { label: '걸린 시간', value: `${(elapsedMs / 1000).toFixed(1)}초` },
-          { label: '틀린 횟수', value: `${mistakes}번`, tone: 'accent' },
+          { label: '틀린 횟수', value: `${mistakes}번` },
+          tally,
         ]}
         retryLabel="새 짝으로 다시"
         onSwitchMode={onSwitchMode}
         onRetry={() => {
+          onNewRun();
           setRunSeed(newSeed());
           setStartedAt(Date.now());
           setElapsedMs(0);

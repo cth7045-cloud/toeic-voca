@@ -1,31 +1,31 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Pause, Play, Volume2 } from 'lucide-react';
-import { isLearned, previewIntervalLabel } from '../lib/fsrs';
+import { ChevronLeft, ChevronRight, Pause, Play, SlidersHorizontal, Volume2 } from 'lucide-react';
+import { isLearned } from '../lib/fsrs';
 import { posLabel } from '../lib/pos';
-import { ACCENT_META, speakWord, stopSpeaking } from '../lib/tts';
+import { speakWord, stopSpeaking } from '../lib/tts';
 import type {
-  AccentCode,
   ActiveDeckSession,
-  FsrsRating,
   MaskMode,
   StudyMode,
   VocaSettings,
   VocaState,
   WordEntry,
 } from '../types/voca';
-import { Example, MASK_OPTIONS, StarButton } from './HideMaskList';
+import { CardViewSheet } from './CardViewSheet';
+import { Example, StarButton } from './HideMaskList';
 import { FreqLabel, OtherMeanings } from './OtherMeanings';
 import { StudyDone } from './StudyDone';
 import { StudyHeader } from './StudyHeader';
 import { WordNotes } from './WordNotes';
-import { Chip, IconButton, Segmented, StudyFrame } from './ui';
+import { IconButton, StudyFrame } from './ui';
 
 interface SwipeCardsProps {
   session: ActiveDeckSession;
   wordsMap: Record<string, WordEntry>;
   state: VocaState;
   onSwitchMode?: (mode: StudyMode) => void;
-  onRateWord: (wordId: string, rating: FsrsRating) => void;
+  /** 뜻까지 본 단어 ('오늘 공부한 단어'로 센다) */
+  onSeen: (wordId: string) => void;
   onToggleStar: (wordId: string) => void;
   onUpdateSettings: (patch: Partial<VocaSettings>) => void;
   onClose: () => void;
@@ -33,15 +33,15 @@ interface SwipeCardsProps {
   autoStart?: boolean;
 }
 
-const PAUSE_STEPS = [1.0, 1.5, 2.5, 4.0];
-const ACCENT_ORDER: AccentCode[] = ['US', 'UK', 'AU'];
+/** 이만큼은 뜻을 보고 있어야 공부한 것으로 센다. 휙휙 넘긴 카드는 세지 않는다 */
+const SEEN_MS = 800;
 
 export const SwipeCards: React.FC<SwipeCardsProps> = ({
   session,
   wordsMap,
   state,
   onSwitchMode,
-  onRateWord,
+  onSeen,
   onToggleStar,
   onUpdateSettings,
   onClose,
@@ -61,6 +61,8 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
   // 자동 넘김: 단어를 읽고 잠시 기다렸다가 뜻을 보여 준 뒤 다음 카드로 (예전 '깜빡이' 기능)
   const [autoPlay, setAutoPlay] = useState(autoStart);
   const autoTokenRef = useRef(0);
+  const [viewOpen, setViewOpen] = useState(false);
+  const closeView = useCallback(() => setViewOpen(false), []);
 
   // 드래그 중에는 React 상태를 건드리지 않고 카드 transform만 직접 바꿔서 끊김 없이 따라오게 함
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -102,14 +104,17 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
     [],
   );
 
-  // 세션이 바뀌면 큐 리셋
+  // 같은 화면에서 단어장이 바뀐 경우에만 처음부터 (처음 열릴 때는 이미 1번 카드다)
+  const lastIdsRef = useRef(baseIds);
   useEffect(() => {
+    if (lastIdsRef.current === baseIds) return;
+    lastIdsRef.current = baseIds;
     setQueue(baseIds);
     setIdx(0);
     setOnlyUnmemorized(false);
     setRevealed(false);
     resetDrag();
-  }, [session.id, baseIds, resetDrag]);
+  }, [baseIds, resetDrag]);
 
   const unmemorizedIds = useMemo(
     () => baseIds.filter((id) => !isLearned(state.progress[id])),
@@ -139,6 +144,14 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
     state.settings.speechRate,
     word,
   ]);
+
+  const covered = maskMode !== 'none' && !revealed;
+  const shownId = word?.id;
+  useEffect(() => {
+    if (!shownId || covered) return undefined;
+    const t = window.setTimeout(() => onSeen(shownId), SEEN_MS);
+    return () => window.clearTimeout(t);
+  }, [shownId, covered, onSeen]);
 
   const goNext = useCallback(() => {
     if (idx >= queue.length) return;
@@ -174,19 +187,6 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
       }, 190);
     },
     [applyCardTransform, goNext, goPrev],
-  );
-
-  const commitRating = useCallback(
-    (rating: FsrsRating) => {
-      if (!curId) return;
-      stopSpeaking();
-      onRateWord(curId, rating);
-      resetDrag();
-      setAnimDir('next');
-      setRevealed(false);
-      setIdx((i) => i + 1);
-    },
-    [curId, onRateWord, resetDrag],
   );
 
   const stopAutoPlay = useCallback(() => {
@@ -241,7 +241,7 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
   // 키보드 좌/우 화살표 & 스페이스바 지원 (데스크톱/태블릿에서도 워드마스터처럼 넘기기)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (done || !word) return;
+      if (done || !word || viewOpen) return;
       if (e.key === 'ArrowRight') {
         e.preventDefault();
         stopAutoPlay();
@@ -263,7 +263,7 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [done, word, goNext, goPrev, stopAutoPlay, maskMode, state.settings.accent, state.settings.speechRate]);
+  }, [done, word, viewOpen, goNext, goPrev, stopAutoPlay, maskMode, state.settings.accent, state.settings.speechRate]);
 
   const toggleUnmemorizedFilter = () => {
     stopSpeaking();
@@ -277,11 +277,6 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
       setIdx(0);
       setOnlyUnmemorized(false);
     }
-  };
-
-  const cycleAccent = () => {
-    const nextIdx = (ACCENT_ORDER.indexOf(state.settings.accent) + 1) % ACCENT_ORDER.length;
-    onUpdateSettings({ accent: ACCENT_ORDER[nextIdx] });
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -398,10 +393,14 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
           { label: '외운 단어', value: `${masteredInDeck}개`, tone: 'green' },
           { label: '아직 못 외운 단어', value: `${remaining.length}개`, tone: 'accent' },
         ]}
+        note="카드를 넘기는 것만으로는 외운 단어가 늘지 않아요. 퀴즈에서 맞히면 외운 단어로 세고, 다시 볼 날도 정해 드려요."
         primary={
-          remaining.length > 0
+          onSwitchMode ? { label: '퀴즈로 확인하기', onClick: () => onSwitchMode('quiz') } : undefined
+        }
+        secondary={
+          remaining.length > 0 && remaining.length < baseIds.length
             ? {
-                label: `못 외운 ${remaining.length}개만 다시 보기`,
+                label: `못 외운 ${remaining.length.toLocaleString()}개만 다시 보기`,
                 onClick: () => {
                   setQueue(remaining);
                   setOnlyUnmemorized(true);
@@ -433,22 +432,16 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
   }
 
   const prog = state.progress[word.id];
-  const covered = maskMode !== 'none' && !revealed;
   const wordIsAnswer = maskMode === 'word';
   const say = (text: string) =>
     speakWord(text, { accent: state.settings.accent, rate: state.settings.speechRate });
   const ipa = state.settings.accent === 'UK' && word.ipaUk ? word.ipaUk : word.ipaUs;
 
-  const rate = (rating: FsrsRating) => {
-    stopAutoPlay();
-    commitRating(rating);
-  };
-
   return (
     <StudyFrame>
       <StudyHeader
         session={session}
-        rightText={`${(idx + 1).toLocaleString()}/${queue.length.toLocaleString()}`}
+        rightText={`${onlyUnmemorized ? '못 외운 ' : ''}${(idx + 1).toLocaleString()}/${queue.length.toLocaleString()}`}
         progress={(idx + 1) / queue.length}
         onSwitchMode={(m) => {
           stopSpeaking();
@@ -460,66 +453,9 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
         }}
       />
 
-      <div className="shrink-0 space-y-2.5 pt-3">
-        <Segmented
-          label="가리기"
-          options={MASK_OPTIONS}
-          value={maskMode}
-          onChange={(m) => {
-            onUpdateSettings({ cardMask: m });
-            setRevealed(false);
-          }}
-          className="mx-4"
-        />
-
-        <div className="no-scrollbar flex gap-2 overflow-x-auto px-4">
-          {autoPlay ? (
-            <>
-              <Chip active onClick={stopAutoPlay}>
-                <Pause className="h-4 w-4 fill-current" /> 멈추기
-              </Chip>
-              <Chip
-                aria-label={`뜻이 나오기까지 ${state.settings.blinkPauseSec}초 기다림. 눌러서 바꾸기`}
-                onClick={() => {
-                  const i = PAUSE_STEPS.indexOf(state.settings.blinkPauseSec);
-                  onUpdateSettings({ blinkPauseSec: PAUSE_STEPS[(i + 1) % PAUSE_STEPS.length] });
-                }}
-              >
-                {state.settings.blinkPauseSec}초 기다리기
-              </Chip>
-              <Chip
-                active={state.settings.blinkReadExample}
-                onClick={() => onUpdateSettings({ blinkReadExample: !state.settings.blinkReadExample })}
-              >
-                예문도 읽기
-              </Chip>
-            </>
-          ) : (
-            <>
-              <Chip onClick={() => setAutoPlay(true)}>
-                <Play className="h-4 w-4 fill-current" /> 자동 넘김
-              </Chip>
-              <Chip
-                active={onlyUnmemorized}
-                onClick={toggleUnmemorizedFilter}
-                disabled={!onlyUnmemorized && unmemorizedIds.length === 0}
-              >
-                못 외운 단어만 {unmemorizedIds.length.toLocaleString()}
-              </Chip>
-              <Chip
-                onClick={cycleAccent}
-                aria-label={`발음 ${ACCENT_META[state.settings.accent].ko}. 눌러서 바꾸기`}
-              >
-                <Volume2 className="h-4 w-4" /> {ACCENT_META[state.settings.accent].ko}
-              </Chip>
-            </>
-          )}
-        </div>
-      </div>
-
       {/* 카드 */}
-      <div className="flex min-h-0 flex-1 items-center overflow-hidden px-4 pt-3 pb-4">
-        <div className="relative h-full max-h-[38rem] w-full">
+      <div className="flex min-h-0 flex-1 items-center overflow-hidden px-4 pt-4 pb-4">
+        <div className="relative h-full max-h-[44rem] w-full">
           {idx + 1 < queue.length && (
             <div
               aria-hidden="true"
@@ -552,7 +488,7 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
               onClick={handleCardTap}
               className="swipe-card relative flex h-full w-full cursor-pointer flex-col rounded-3xl border border-line bg-card shadow-card select-none"
             >
-              <div className="flex h-12 shrink-0 items-center gap-2 pr-1.5 pl-5 text-[0.8125rem] text-muted">
+              <div className="flex h-14 shrink-0 items-center gap-2 pr-1.5 pl-5 text-[0.8125rem] text-muted">
                 <span className="font-semibold text-soft">{posLabel(word.pos, { detail: true })}</span>
                 <FreqLabel freq={word.freq} />
                 <span className="flex-1" />
@@ -561,7 +497,7 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
                 ) : prog?.status === 'unknown' ? (
                   <span className="rounded-md bg-accent-soft px-2 py-1 text-xs font-bold text-accent">모름</span>
                 ) : null}
-                <StarButton starred={Boolean(prog?.starred)} onClick={() => onToggleStar(word.id)} />
+                <StarButton large starred={Boolean(prog?.starred)} onClick={() => onToggleStar(word.id)} />
               </div>
 
               {/* 문제 쪽: 단어(또는 뜻). 카드마다 같은 자리에 온다 */}
@@ -576,10 +512,12 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
                 )}
               </div>
 
-              {/* 답 쪽: 빨간 시트로 덮는 자리 */}
+              {/* 답 쪽: 아이보리 덮개로 가리는 자리 */}
               <div className="relative mx-3 mb-3 min-h-0 flex-1 overflow-hidden rounded-[14px]">
                 <div
                   className="scroll-fade h-full touch-pan-y overflow-y-auto overscroll-contain px-2 pt-1 pb-7"
+                  // 덮개 가장자리로 답이 비치지 않게. 덮개가 다 덮인 뒤에 숨긴다
+                  style={{ opacity: covered ? 0 : 1, transition: covered ? 'opacity 0s 300ms' : 'none' }}
                   aria-hidden={covered}
                   inert={covered}
                 >
@@ -598,8 +536,8 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
                   </div>
                 </div>
                 {maskMode !== 'none' && (
-                  <div className={`red-sheet ${covered ? '' : 'is-off'}`} aria-hidden={!covered}>
-                    <span className="text-base font-bold">
+                  <div className={`cover ${covered ? '' : 'is-off'}`} aria-hidden={!covered}>
+                    <span className="text-[1.0625rem] font-bold">
                       {wordIsAnswer ? '눌러서 단어 보기' : '눌러서 뜻 보기'}
                     </span>
                   </div>
@@ -610,48 +548,88 @@ export const SwipeCards: React.FC<SwipeCardsProps> = ({
         </div>
       </div>
 
-      {/* 평가 */}
-      <div className="flex shrink-0 items-center gap-1.5 px-1.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <IconButton
-          label="이전 단어"
+      {/* 넘기기: 엄지가 닿는 맨 아래. 카드를 옆으로 밀어도 같다 */}
+      <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
+        <button
+          type="button"
+          aria-label="이전 단어"
           disabled={idx === 0}
           onClick={() => {
             stopAutoPlay();
             goPrev();
           }}
+          className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-line bg-card text-ink transition-transform active:scale-[0.96] disabled:opacity-35"
         >
           <ChevronLeft className="h-6 w-6" />
-        </IconButton>
-        {RATINGS.map((r) => (
-          <button
-            key={r.id}
-            type="button"
-            onClick={() => rate(r.id)}
-            className={`flex h-[3.75rem] flex-1 flex-col items-center justify-center rounded-2xl transition-transform active:scale-[0.97] ${r.className}`}
-          >
-            <span className="text-base leading-tight font-extrabold">{r.label}</span>
-            <span className="mt-0.5 text-xs font-medium">{previewIntervalLabel(prog, word.id, r.id)}</span>
-          </button>
-        ))}
-        <IconButton
-          label="다음 단어"
+        </button>
+
+        <div className="flex items-center">
+          <BarButton
+            icon={autoPlay ? Pause : Play}
+            filled
+            label={autoPlay ? '멈추기' : '자동 넘김'}
+            active={autoPlay}
+            onClick={autoPlay ? stopAutoPlay : () => setAutoPlay(true)}
+          />
+          <BarButton
+            icon={SlidersHorizontal}
+            label="보기"
+            onClick={() => {
+              stopAutoPlay();
+              setViewOpen(true);
+            }}
+          />
+        </div>
+
+        <button
+          type="button"
+          aria-label="다음 단어"
           onClick={() => {
             stopAutoPlay();
             goNext();
           }}
+          className="flex h-14 w-[5.25rem] shrink-0 items-center justify-center rounded-2xl bg-primary text-on-primary transition-transform active:scale-[0.96]"
         >
           <ChevronRight className="h-6 w-6" />
-        </IconButton>
+        </button>
       </div>
+
+      {viewOpen && (
+        <CardViewSheet
+          settings={state.settings}
+          remaining={unmemorizedIds.length}
+          onlyUnmemorized={onlyUnmemorized}
+          onToggleFilter={toggleUnmemorizedFilter}
+          onUpdateSettings={(patch) => {
+            onUpdateSettings(patch);
+            if (patch.cardMask) setRevealed(false);
+          }}
+          onClose={closeView}
+        />
+      )}
     </StudyFrame>
   );
 };
 
-const RATINGS: { id: FsrsRating; label: string; className: string }[] = [
-  { id: 'again', label: '모름', className: 'bg-accent-soft text-accent' },
-  { id: 'hard', label: '애매', className: 'bg-amber-soft text-amber' },
-  { id: 'good', label: '외웠음', className: 'bg-green-soft text-green' },
-];
+const BarButton: React.FC<{
+  icon: React.ElementType;
+  label: string;
+  filled?: boolean;
+  active?: boolean;
+  onClick: () => void;
+}> = ({ icon: Icon, label, filled = false, active = false, onClick }) => (
+  <button
+    type="button"
+    aria-pressed={active || undefined}
+    onClick={onClick}
+    className={`flex h-14 min-w-[4.5rem] flex-col items-center justify-center gap-1 rounded-2xl px-2 text-xs font-bold whitespace-nowrap transition-colors active:bg-subtle ${
+      active ? 'bg-subtle text-ink' : 'text-soft'
+    }`}
+  >
+    <Icon className={`h-5 w-5 ${filled ? 'fill-current' : ''}`} />
+    {label}
+  </button>
+);
 
 /** 긴 표현도 두 줄 안에 들어오도록 글자 크기를 단계로 줄인다 */
 function headwordSize(word: string): string {

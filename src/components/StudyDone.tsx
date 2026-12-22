@@ -14,17 +14,22 @@ interface Stat {
 export const StudyDone: React.FC<{
   session: ActiveDeckSession;
   headline: string;
+  /** 결과 아래 한 줄 설명 */
+  note?: string;
   stats: Stat[];
   primary?: { label: string; onClick: () => void };
+  secondary?: { label: string; onClick: () => void };
   retryLabel?: string;
-  onRetry: () => void;
+  onRetry?: () => void;
   onSwitchMode?: (mode: StudyMode) => void;
   onClose: () => void;
 }> = ({
   session,
   headline,
+  note,
   stats,
   primary,
+  secondary,
   retryLabel = '처음부터 다시',
   onRetry,
   onSwitchMode,
@@ -36,12 +41,21 @@ export const StudyDone: React.FC<{
       <h2 className="text-[2rem] leading-tight font-extrabold tracking-[-0.02em]">{headline}</h2>
       <p className="mt-1.5 text-[0.9375rem] text-muted">{session.title}</p>
 
-      <dl className="mt-7 grid grid-cols-2 divide-x divide-line rounded-[20px] border border-line bg-card py-5">
+      <dl
+        className={`mt-7 grid divide-x divide-line rounded-[20px] border border-line bg-card py-5 ${
+          stats.length > 2 ? 'grid-cols-3' : 'grid-cols-2'
+        }`}
+      >
         {stats.map((st) => (
-          <div key={st.label} className="flex flex-col-reverse justify-end gap-1 px-5">
-            <dt className="text-[0.8125rem] font-medium text-muted">{st.label}</dt>
+          <div
+            key={st.label}
+            className={`flex flex-col-reverse justify-end gap-1.5 ${stats.length > 2 ? 'px-3.5' : 'px-5'}`}
+          >
+            <dt className="text-[0.8125rem] leading-snug font-medium text-muted">{st.label}</dt>
             <dd
-              className="text-[1.75rem] leading-none font-extrabold"
+              className={`leading-none font-extrabold whitespace-nowrap ${
+                stats.length > 2 ? 'text-[1.375rem] tracking-[-0.02em]' : 'text-[1.75rem]'
+              }`}
               style={{ color: `var(--${st.tone ?? 'ink'})` }}
             >
               {st.value}
@@ -49,6 +63,7 @@ export const StudyDone: React.FC<{
           </div>
         ))}
       </dl>
+      {note && <p className="mt-4 text-[0.9375rem] leading-relaxed text-soft">{note}</p>}
     </div>
     <div className="shrink-0 space-y-2.5 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
       {primary && (
@@ -56,10 +71,17 @@ export const StudyDone: React.FC<{
           {primary.label}
         </Button>
       )}
-      <div className="flex gap-2.5">
-        <Button tone="plain" className="flex-1" onClick={onRetry}>
-          <RotateCcw className="h-[1.125rem] w-[1.125rem]" /> {retryLabel}
+      {secondary && (
+        <Button tone="plain" className="w-full" onClick={secondary.onClick}>
+          {secondary.label}
         </Button>
+      )}
+      <div className="flex gap-2.5">
+        {onRetry && (
+          <Button tone="plain" className="flex-1" onClick={onRetry}>
+            <RotateCcw className="h-[1.125rem] w-[1.125rem]" /> {retryLabel}
+          </Button>
+        )}
         <Button tone={primary ? 'plain' : 'primary'} className="flex-1" onClick={onClose}>
           나가기
         </Button>

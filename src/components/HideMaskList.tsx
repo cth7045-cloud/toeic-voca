@@ -128,7 +128,7 @@ export const HideMaskList: React.FC<HideMaskListProps> = ({
                       <span
                         aria-hidden={covered && maskMode === 'word'}
                         className={`headword inline-block text-[1.3125rem] ${
-                          covered && maskMode === 'word' ? 'sheet-strip px-1.5' : ''
+                          covered && maskMode === 'word' ? 'cover-strip px-1.5' : ''
                         }`}
                       >
                         {w.word}
@@ -136,7 +136,7 @@ export const HideMaskList: React.FC<HideMaskListProps> = ({
                       <span className="mt-1 block text-[0.9375rem] leading-snug font-medium text-soft">
                         <span
                           aria-hidden={covered && maskMode === 'meaning'}
-                          className={covered && maskMode === 'meaning' ? 'sheet-strip px-1.5' : ''}
+                          className={covered && maskMode === 'meaning' ? 'cover-strip px-1.5' : ''}
                         >
                           {w.meaning}
                         </span>
@@ -205,22 +205,34 @@ export const HideMaskList: React.FC<HideMaskListProps> = ({
   );
 };
 
-export const StarButton: React.FC<{ starred: boolean; onClick: () => void }> = ({
+/** 별표 = 즐겨찾기 */
+export const StarButton: React.FC<{ starred: boolean; large?: boolean; onClick: () => void }> = ({
   starred,
+  large = false,
   onClick,
-}) => (
-  <IconButton
-    label={starred ? '별표 지우기' : '별표하기'}
-    aria-pressed={starred}
-    onClick={(e) => {
-      e.stopPropagation();
-      onClick();
-    }}
-    className={starred ? 'text-amber' : 'text-muted'}
-  >
-    <Star className={`h-5 w-5 ${starred ? 'fill-current' : ''}`} />
-  </IconButton>
-);
+}) => {
+  // 방금 눌러서 켰을 때만 통통 튄다 (이미 별표가 있는 카드로 넘어갈 때는 가만히)
+  const [justAdded, setJustAdded] = useState(false);
+  return (
+    <IconButton
+      label={starred ? '즐겨찾기에서 빼기' : '즐겨찾기에 넣기'}
+      aria-pressed={starred}
+      onClick={(e) => {
+        e.stopPropagation();
+        setJustAdded(!starred);
+        onClick();
+      }}
+      className={starred ? 'text-star' : 'text-muted'}
+    >
+      <Star
+        className={`${large ? 'h-[1.625rem] w-[1.625rem]' : 'h-5 w-5'} ${starred ? 'fill-current' : ''} ${
+          starred && justAdded ? 'animate-star' : ''
+        }`}
+        strokeWidth={1.8}
+      />
+    </IconButton>
+  );
+};
 
 /** 예문 (누르면 읽어 줌) + 해석 */
 export const Example: React.FC<{ word: WordEntry; onSpeak: (text: string) => void }> = ({

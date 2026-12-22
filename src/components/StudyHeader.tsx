@@ -17,7 +17,7 @@ import { IconButton } from './ui';
 const MODES: { id: StudyMode; label: string; desc: string; icon: React.ElementType }[] = [
   { id: 'swipe', label: '카드', desc: '한 장씩 넘기며 외우기, 자동 넘김', icon: GalleryHorizontalEnd },
   { id: 'list', label: '목록', desc: '전체 단어를 한눈에, 가리고 확인', icon: LayoutList },
-  { id: 'quiz', label: '퀴즈', desc: '뜻·단어·듣기 4지선다', icon: ListChecks },
+  { id: 'quiz', label: '퀴즈', desc: '맞히면 외운 단어로, 뜻·단어·듣기', icon: ListChecks },
   { id: 'cloze', label: '빈칸', desc: '예문 빈칸에 알맞은 단어 고르기', icon: TextCursorInput },
   { id: 'match', label: '짝맞추기', desc: '단어와 뜻을 짝지어 없애기', icon: Link2 },
 ];
@@ -154,12 +154,12 @@ export const StudyHeader: React.FC<StudyHeaderProps> = ({
                       active ? 'bg-card shadow-card' : 'active:bg-subtle'
                     }`}
                   >
-                    <Icon className={`h-5 w-5 shrink-0 ${active ? 'text-accent' : 'text-muted'}`} />
+                    <Icon className={`h-5 w-5 shrink-0 ${active ? 'text-ink' : 'text-muted'}`} />
                     <span className="min-w-0 flex-1">
                       <span className="block text-base font-bold">{m.label}</span>
                       <span className="mt-0.5 block text-[0.8125rem] leading-snug text-muted">{m.desc}</span>
                     </span>
-                    {active && <Check className="h-5 w-5 shrink-0 text-accent" />}
+                    {active && <Check className="h-5 w-5 shrink-0 text-ink" />}
                   </button>
                 );
               })}

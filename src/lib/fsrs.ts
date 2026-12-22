@@ -30,11 +30,11 @@ function isSameLocalDay(a: number, b: number): boolean {
 
 /**
  * FSRS-lite 간격 반복 스케줄러 (Stability S / Difficulty D 기반)
- * - 모름(again): 10분 후 재복습, status='unknown', 난이도(D) 상승
- * - 애매(hard): 1일(또는 간격*1.25) 후 복습, status='learning'
- * - 외움/완벽(good): 3일 → 7일 → 14일 → S*(1 + (11 - D)*0.22) 확장, 3회 이상·간격 7일 이상이면 mastered(완벽 암기)
- *   (애매보다 항상 간격이 길도록 첫 '외웠음'도 3일)
- * - 같은 날 '외웠음'을 여러 번 눌러도 간격은 하루에 한 번만 늘어난다.
+ * 카드의 모름·애매·외웠음 버튼을 없앤 뒤로는 퀴즈·빈칸·짝맞추기 결과가 평가를 대신한다.
+ * - 틀림(again): 10분 후 재복습, status='unknown', 난이도(D) 상승
+ * - 맞힘(good): 3일 → 7일 → 14일 → S*(1 + (11 - D)*0.22) 확장, 3회 이상·간격 7일 이상이면 mastered(완벽 암기)
+ * - 애매(hard): 새로 생기지 않지만, 예전에 누른 기록은 그대로 읽는다.
+ * - 같은 날 여러 번 맞혀도 간격은 하루에 한 번만 늘어난다.
  */
 export function reviewWordFsrs(
   prev: WordProgress | undefined,
@@ -104,7 +104,7 @@ export function reviewWordFsrs(
   };
 }
 
-/** 진도에 '외운 단어'로 세는지: 마지막 평가가 외웠음이거나 완벽 암기 상태 */
+/** 진도에 '외운 단어'로 세는지: 마지막에 맞혔거나(예전 기록은 외웠음을 눌렀거나) 완벽 암기 상태 */
 export function isLearned(p: WordProgress | undefined): boolean {
   if (!p) return false;
   if (p.status === 'mastered') return true;
@@ -114,19 +114,13 @@ export function isLearned(p: WordProgress | undefined): boolean {
   return p.reps >= 1 && p.intervalDays >= 1 && p.difficulty < 5;
 }
 
-export function previewIntervalLabel(
-  prev: WordProgress | undefined,
-  wordId: string,
-  rating: FsrsRating,
-): string {
-  const next = reviewWordFsrs(prev, wordId, rating);
-  if (rating === 'again') return '10분 후';
-  if (next.intervalDays === 1) return '내일';
-  return `${next.intervalDays}일 후`;
-}
-
 export function isWordDue(p: WordProgress | undefined, now = Date.now()): boolean {
   // 별표만 찍고 아직 공부하지 않은 단어는 복습 대상이 아니다
   if (!p || p.lastReviewedAt === null) return false;
   return p.dueAt <= now;
+}
+
+/** 퀴즈로 확인할 차례인 단어: 아직 못 외웠거나, 외웠지만 다시 볼 때가 된 것 */
+export function needsQuiz(p: WordProgress | undefined, now = Date.now()): boolean {
+  return !isLearned(p) || isWordDue(p, now);
 }

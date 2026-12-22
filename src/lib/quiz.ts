@@ -1,4 +1,5 @@
-import type { WordEntry } from '../types/voca';
+import type { WordEntry, WordProgress } from '../types/voca';
+import { isWordDue, needsQuiz } from './fsrs';
 import { posGroup } from './pos';
 
 export function shuffleDeterministic<T>(arr: T[], seedKey: string): T[] {
@@ -23,6 +24,43 @@ export function shuffleRandom<T>(arr: T[]): T[] {
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
   return copy;
+}
+
+/** 문제로 낼 순서: 다시 볼 때가 된 단어(오래된 것부터) → 아직 못 외운 단어 → 이미 외운 단어 */
+export function quizOrder(
+  words: WordEntry[],
+  progress: Record<string, WordProgress>,
+  now = Date.now(),
+): WordEntry[] {
+  const due: WordEntry[] = [];
+  const todo: WordEntry[] = [];
+  const known: WordEntry[] = [];
+  for (const w of words) {
+    const p = progress[w.id];
+    if (isWordDue(p, now)) due.push(w);
+    else if (needsQuiz(p, now)) todo.push(w);
+    else known.push(w);
+  }
+  due.sort((a, b) => progress[a.id].dueAt - progress[b.id].dueAt);
+  return [...due, ...shuffleRandom(todo), ...shuffleRandom(known)];
+}
+
+const MIN_QUIZ = 10;
+
+/**
+ * 한 번에 풀 퀴즈 단어. 확인할 차례인 단어부터 고르고, 몇 개 안 남았으면 외운 단어를 섞어 10문제를 채운다.
+ * onlyNeeded: '남은 N개 이어서 풀기'처럼 남은 단어만 낼 때
+ */
+export function pickQuizWords(
+  words: WordEntry[],
+  progress: Record<string, WordProgress>,
+  size: number,
+  onlyNeeded = false,
+): WordEntry[] {
+  const now = Date.now();
+  const need = words.filter((w) => needsQuiz(progress[w.id], now)).length;
+  const count = need === 0 ? size : Math.min(size, onlyNeeded ? need : Math.max(need, MIN_QUIZ));
+  return shuffleRandom(quizOrder(words, progress, now).slice(0, count));
 }
 
 export const newSeed = () => Math.random().toString(36).slice(2);
@@ -118,14 +156,13 @@ export function pickDistractors(
   return chosen;
 }
 
-/** 짝맞추기 한 판에 뜻이 겹치는 단어가 같이 나오지 않도록 묶는다 */
+/** 짝맞추기 한 판에 뜻이 겹치는 단어가 같이 나오지 않도록, 받은 순서대로 묶는다 */
 export function buildMatchRounds(
   words: WordEntry[],
-  seedKey: string,
   size = 4,
   maxRounds = 5,
 ): WordEntry[][] {
-  const rest = shuffleDeterministic(words, seedKey);
+  const rest = [...words];
   const rounds: WordEntry[][] = [];
   while (rest.length && rounds.length < maxRounds) {
     const round: WordEntry[] = [];

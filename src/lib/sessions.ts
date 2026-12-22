@@ -9,6 +9,19 @@ import type {
 } from '../types/voca';
 
 export const HIGH_FREQ_ID = 'high-freq';
+export const REVIEW_ID = 'srs-due';
+export const UNKNOWN_ID = 'srs-unk';
+export const FAVORITES_ID = 'srs-star';
+
+export function favoritesSession(wordIds: string[], mode: StudyMode = 'swipe'): ActiveDeckSession {
+  return {
+    id: FAVORITES_ID,
+    title: '즐겨찾기',
+    subtitle: '별표를 눌러 모아 둔 단어',
+    wordIds,
+    mode,
+  };
+}
 
 export function deckSession(deck: DeckNode, mode: StudyMode = 'swipe'): ActiveDeckSession {
   return {

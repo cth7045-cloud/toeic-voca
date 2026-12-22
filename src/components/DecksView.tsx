@@ -1,7 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, Layers } from 'lucide-react';
+import { ChevronRight, Layers, Star } from 'lucide-react';
 import { isLearned } from '../lib/fsrs';
-import { deckSession, highFreqSession, volumeSession, volumeWordIds } from '../lib/sessions';
+import {
+  deckSession,
+  favoritesSession,
+  highFreqSession,
+  volumeSession,
+  volumeWordIds,
+} from '../lib/sessions';
 import type {
   ActiveDeckSession,
   DeckNode,
@@ -33,6 +39,7 @@ interface DecksViewProps {
   state: VocaState;
   daily: { today: number; streak: number };
   dueCount: number;
+  favoriteIds: string[];
   onSelectVolume: (sectionId: string, volumeCode: string) => void;
   onLaunchSession: (session: ActiveDeckSession) => void;
   onOpenReview: () => void;
@@ -43,6 +50,7 @@ export const DecksView: React.FC<DecksViewProps> = ({
   state,
   daily,
   dueCount,
+  favoriteIds,
   onSelectVolume,
   onLaunchSession,
   onOpenReview,
@@ -121,7 +129,20 @@ export const DecksView: React.FC<DecksViewProps> = ({
             className="flex min-h-[3.25rem] w-full items-center justify-between gap-3 border-t border-line px-5 text-left active:bg-subtle"
           >
             <span className="text-[0.9375rem] font-bold">
-              다시 볼 때가 된 단어 <span className="text-accent">{dueCount}개</span>
+              다시 볼 때가 된 단어 {dueCount.toLocaleString()}개
+            </span>
+            <ChevronRight className="h-5 w-5 text-muted" />
+          </button>
+        )}
+        {favoriteIds.length > 0 && (
+          <button
+            type="button"
+            onClick={() => onLaunchSession(favoritesSession(favoriteIds))}
+            className="flex min-h-[3.25rem] w-full items-center justify-between gap-3 border-t border-line px-5 text-left active:bg-subtle"
+          >
+            <span className="flex items-center gap-2 text-[0.9375rem] font-bold">
+              <Star className="h-[1.125rem] w-[1.125rem] fill-current text-star" />
+              <span className="whitespace-nowrap">즐겨찾기 {favoriteIds.length.toLocaleString()}개</span>
             </span>
             <ChevronRight className="h-5 w-5 text-muted" />
           </button>

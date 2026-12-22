@@ -208,6 +208,7 @@ export default function App() {
     updateSettings,
     selectVolume,
     rateWord,
+    markSeen,
     setQuickStatus,
     toggleStar,
     resetProgress,
@@ -266,6 +267,12 @@ export default function App() {
     ).length;
   }, [state.progress, wordsData, now]);
   const daily = dailyStats(state, now);
+  const favoriteIds = useMemo(() => {
+    const map = wordsData?.words;
+    return Object.values(state.progress)
+      .filter((p) => p.starred && (!map || Boolean(map[p.wordId])))
+      .map((p) => p.wordId);
+  }, [state.progress, wordsData]);
 
   const switchSessionMode = useCallback(
     (newMode: StudyMode, filteredIds?: string[]) => {
@@ -361,6 +368,7 @@ export default function App() {
               state={state}
               daily={daily}
               dueCount={dueCount}
+              favoriteIds={favoriteIds}
               onSelectVolume={selectVolume}
               onLaunchSession={launchSession}
               onOpenReview={() => navigateTab('srs')}
@@ -373,6 +381,7 @@ export default function App() {
               state={state}
               now={now}
               streak={daily.streak}
+              favoriteIds={favoriteIds}
               onLaunchSession={launchSession}
               onOpenDecks={() => navigateTab('decks')}
             />
@@ -432,7 +441,7 @@ export default function App() {
           wordsMap={sessionWordsMap ?? wordsData.words}
           state={state}
           onSwitchMode={switchSessionMode}
-          onRateWord={rateWord}
+          onSeen={markSeen}
           onToggleStar={toggleStar}
           onUpdateSettings={updateSettings}
           onClose={closeSession}
@@ -470,12 +479,11 @@ const NavTab: React.FC<{
       active ? 'text-ink' : 'text-muted'
     }`}
   >
-    {/* 책갈피처럼 위에서 내려온 빨간 시트 조각 */}
-    {active && <span className="absolute top-0 left-1/2 h-1 w-9 -translate-x-1/2 rounded-b-[4px] bg-sheet" />}
+    {active && <span className="absolute top-0 left-1/2 h-1 w-9 -translate-x-1/2 rounded-b-[4px] bg-ink" />}
     <span className="relative">
       <Icon className="h-[1.375rem] w-[1.375rem]" strokeWidth={active ? 2.3 : 1.9} />
       {count > 0 && (
-        <span className="absolute -top-1 left-3.5 min-w-[1.125rem] rounded-full bg-sheet px-1 text-center text-[0.6875rem] leading-[1.125rem] font-bold text-on-sheet">
+        <span className="absolute -top-1.5 left-4 min-w-[1.125rem] rounded-full bg-primary px-1 ring-2 ring-card text-center text-[0.6875rem] leading-[1.125rem] font-bold text-on-primary">
           {count > 99 ? '99+' : count}
         </span>
       )}
