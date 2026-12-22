@@ -38,6 +38,11 @@ export function cleanOptionMeaning(meaning: string, word?: string): string {
   }
   // "~이 되다 + 형용사 보어 · 과거 became"처럼 뒤에 붙은 문법 설명은 문제에서 뺀다
   out = out.split(/\s+[·+]\s+/)[0];
+  if (stem && stem.length >= 3 && out.toLowerCase().includes(stem)) {
+    // "준비하다 p.p. prepared"처럼 괄호 없이 붙은 활용형도 뺀다
+    out = out.split(/\s+(?:분사|상관접속사|구별|다의어|대조)\s/)[0];
+    out = out.replace(/\s*(?:(?:p\.p\.|과거형?|복수형?|부정|불규칙|=)\s*)*[a-z][^가-힣]*$/i, '');
+  }
   return out.replace(/\s{2,}/g, ' ').trim() || meaning;
 }
 

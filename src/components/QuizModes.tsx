@@ -116,9 +116,6 @@ export const QuizModes: React.FC<QuizModesProps> = ({
   // 틀린 단어는 같은 세션 안에서 다시 출제되는데, 그때 맞혀도 '외움'으로 덮어쓰면
   // '모르는 단어' 목록에서 사라진다. 이번 세션에서 한 번이라도 틀린 단어는 '모름' 기록을 유지한다.
   const missedRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    missedRef.current = new Set();
-  }, [session.id]);
   const rateInSession = useCallback(
     (wordId: string, rating: FsrsRating) => {
       if (rating === 'again') {
@@ -266,7 +263,6 @@ const ChoiceMode: React.FC<ModeProps> = ({
   );
 
   useEffect(() => {
-    setSelected(null);
     if (cur && (quizType === 'audio' || (quizType === 'en-ko' && state.settings.autoSpeak))) {
       say(cur.word);
     }
